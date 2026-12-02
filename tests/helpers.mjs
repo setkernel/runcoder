@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join, delimiter, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { killTree } from "../src/proc.mjs";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const BIN = join(ROOT, "bin", "runcoder.mjs");
@@ -144,7 +145,7 @@ export const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 export function killLeftovers(ctx) {
   for (const f of ["proxy.pid", "qwen.pid"]) {
     try {
-      process.kill(Number(readFileSync(join(ctx.state, f), "utf8")));
+      killTree(Number(readFileSync(join(ctx.state, f), "utf8")));
     } catch {}
   }
 }

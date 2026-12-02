@@ -9,9 +9,12 @@ let server;
 before(async () => (server = await startGoogle()));
 after(() => server.close());
 
+// The whole gcloud process tree, as a crash would end it: on Windows a plain kill would end only
+// the gcloud.cmd wrapper and leave the proxy under it holding the port.
 const killProxy = async (ctx) => {
   const { readFileSync } = await import("node:fs");
-  process.kill(Number(readFileSync(`${ctx.state}/proxy.pid`, "utf8")));
+  const { killTree } = await import("../src/proc.mjs");
+  killTree(Number(readFileSync(`${ctx.state}/proxy.pid`, "utf8")));
 };
 
 test("the tunnel dies mid-session: reopened, no re-download", async () => {
