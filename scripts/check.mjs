@@ -25,5 +25,5 @@ for (const f of files) {
 console.log(`syntax: ${files.length - bad}/${files.length} files ok`);
 if (bad) process.exit(1);
 
-const t = spawnSync(process.execPath, ["--test", "--test-concurrency=1", "--test-force-exit", "--test-timeout=300000", join(root, "tests")], { stdio: "inherit", cwd: root });
+const t = spawnSync(process.execPath, ["--test", "--test-concurrency=1", "--test-force-exit", "--test-timeout=300000", "tests/*.test.mjs"], { stdio: "inherit", cwd: root });
 process.exit(t.status ?? 1);

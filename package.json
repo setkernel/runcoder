@@ -9,7 +9,7 @@
   "os": ["darwin", "linux", "win32"],
   "packageManager": "pnpm@12.25.1",
   "scripts": {
-    "test": "node --test --test-concurrency=1 --test-force-exit --test-timeout=300000 tests/",
+    "test": "node --test --test-concurrency=1 --test-force-exit --test-timeout=300000 \"tests/*.test.mjs\"",
     "check": "node scripts/check.mjs"
   },
   "dependencies": {
