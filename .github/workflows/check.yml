@@ -1,0 +1,29 @@
+# The full check on all three systems runcoder supports. GitHub-hosted runners: this repository
+# is public, and the Mac and Windows runs are the point. No secrets, no deploy, no publish.
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # no cache, so nothing a PR names is restored or saved
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm install --global pnpm@12.25.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check

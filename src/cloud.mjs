@@ -1,0 +1,128 @@
+// Google Cloud through the gcloud CLI: login and project checks, deploy, delete. gcloud does all
+// the signing in (`gcloud auth login`); runcoder keeps no credentials of its own.
+
+import { run, sleep } from "./proc.mjs";
+import { say, warn, die, log } from "./ui.mjs";
+
+export function gcloud(s, args, opts) {
+  const project = s.project ? [`--project=${s.project}`] : [];
+  return run("gcloud", [...project, "--quiet", ...args], opts).then((r) => {
+    if (r.stderr.trim()) log(`gcloud ${args.slice(0, 4).join(" ")}: ${r.stderr.trim().slice(-2000)}`);
+    return r;
+  });
+}
+
+export async function gcloudInstalled() {
+  try {
+    return (await run("gcloud", ["--version"])).code === 0;
+  } catch {
+    return false;
+  }
+}
+export async function account() {
+  const r = await run("gcloud", ["auth", "list", "--filter=status:ACTIVE", "--format=value(account)"]).catch(() => ({ stdout: "" }));
+  return r.stdout.trim().split(/\r?\n/)[0] || "";
+}
+export async function accessToken() {
+  const r = await run("gcloud", ["auth", "print-access-token"]).catch(() => ({ code: 1, stdout: "" }));
+  return r.code === 0 ? r.stdout.trim() : "";
+}
+export async function apiEnabled(s, api) {
+  const r = await gcloud(s, ["services", "list", "--enabled", `--filter=config.name=${api}`, "--format=value(config.name)"]);
+  return r.code === 0 && r.stdout.includes(api);
+}
+
+// The regions where the service exists. Throws if Cloud Run cannot be listed, so a network or
+// login problem is never mistaken for "nothing is running".
+export async function serviceRegions(s) {
+  const found = [];
+  for (const region of s.regions) {
+    const r = await gcloud(s, ["run", "services", "list", `--region=${region}`, "--format=value(metadata.name)"]);
+    if (r.code !== 0) throw new Error(`could not list Cloud Run services in ${region}`);
+    if (r.stdout.split(/\r?\n/).some((l) => l.trim() === s.service)) found.push(region);
+  }
+  return found;
+}
+
+// Deletes the service in every region and confirms it is gone. Returns false if that cannot be confirmed.
+export async function deleteEverything(s) {
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    let regions;
+    try {
+      regions = await serviceRegions(s);
+    } catch {
+      warn(`Could not list Cloud Run services (attempt ${attempt} of 5); retrying.`);
+      await sleep(10);
+      continue;
+    }
+    if (!regions.length) return true;
+    for (const region of regions) {
+      say(`Deleting ${s.service} in ${region}...`);
+      const r = await gcloud(s, ["run", "services", "delete", s.service, `--region=${region}`]);
+      if (r.code !== 0) {
+        warn(`Delete in ${region} failed (attempt ${attempt} of 5); retrying.`); // e.g. a deploy still in progress
+        await sleep(10);
+      }
+    }
+  }
+  try {
+    return (await serviceRegions(s)).length === 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function activeInstances(s) {
+  const token = await accessToken();
+  if (!token) return "unknown";
+  const end = new Date();
+  const q = new URLSearchParams({
+    filter: `metric.type="run.googleapis.com/container/instance_count" AND resource.labels.service_name="${s.service}" AND metric.labels.state="active"`,
+    "interval.startTime": new Date(end - 180e3).toISOString(),
+    "interval.endTime": end.toISOString(),
+  });
+  try {
+    const res = await fetch(`${s.monitoringApi}/v3/projects/${s.project}/timeSeries?${q}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(20000),
+    });
+    const body = await res.json();
+    return String(body.timeSeries?.[0]?.points?.[0]?.value?.int64Value ?? 0);
+  } catch {
+    return "unknown";
+  }
+}
+
+export async function preflight(s) {
+  if (!s.project) die("No Google Cloud project is set. Run: runcoder setup");
+  if (!(await gcloudInstalled())) die("gcloud (the Google Cloud CLI) is not installed: https://cloud.google.com/sdk/docs/install");
+  if (!(await account())) die("gcloud is not logged in. Run: gcloud auth login");
+  const r = await gcloud(s, ["projects", "describe", s.project, "--format=value(projectId)"]);
+  if (r.code !== 0) die(`The current gcloud login cannot open project ${s.project}. Run: runcoder setup`);
+  if (!(await apiEnabled(s, "run.googleapis.com"))) die(`The Cloud Run API is off in ${s.project}. Run: runcoder setup`);
+}
+
+// Starts the GPU service, trying each region in turn. Returns the region it runs in.
+export async function deploy(s, onAttempt) {
+  for (const region of s.regions) {
+    say(`Starting the GPU server in ${region} (takes 1-2 minutes)...`);
+    onAttempt(region);
+    const r = await gcloud(s, [
+      "run", "deploy", s.service, `--region=${region}`, `--image=${s.image}`,
+      `--cpu=${s.cpu}`, `--memory=${s.memory}`, "--gpu=1", `--gpu-type=${s.gpu}`, "--no-gpu-zonal-redundancy",
+      "--no-cpu-throttling", "--min-instances=0", "--max-instances=1", "--concurrency=4", "--timeout=3600",
+      "--no-allow-unauthenticated", "--labels=managed-by=runcoder",
+      `--set-env-vars=OLLAMA_HOST=0.0.0.0:8080,OLLAMA_KEEP_ALIVE=-1,OLLAMA_CONTEXT_LENGTH=${s.context},OLLAMA_NUM_PARALLEL=1`,
+      "--command=bash",
+      `--args=-c,ollama serve & sleep 5; until ollama pull ${s.model}; do sleep 10; done; wait`,
+    ]);
+    if (r.code === 0) {
+      say(`GPU server is up in ${region}.`);
+      return region;
+    }
+    const err = r.stderr.split(/\r?\n/).filter((l) => l.includes("ERROR")).pop() || r.stderr.trim().split(/\r?\n/).pop() || "";
+    warn(`Could not start in ${region}: ${err.slice(0, 220)}`);
+    await gcloud(s, ["run", "services", "delete", s.service, `--region=${region}`]);
+  }
+  die(`Could not start the GPU server in any of: ${s.regions.join(" ")}.`);
+}

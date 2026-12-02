@@ -1,0 +1,217 @@
+// Cost and credit from Google's own numbers.
+//
+// Usage: Cloud Monitoring's run.googleapis.com/container/billable_instance_time for the service,
+// the time Google bills, per revision (one per run), a few minutes behind. The running session is
+// added from its own clock, which slightly overcounts the deploy.
+// Prices: Google's price list (Cloud Billing catalog) in the billing account's currency, cached for
+// a week in the state folder.
+// Free tier: Cloud Run takes 240,000 vCPU-seconds and 450,000 GiB-seconds a month off the CPU and
+// memory charge, as a spend discount at Tier 1 (us-central1) prices, shared by the billing account.
+// GPUs have no free tier. Billing months follow Pacific time.
+
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { paths } from "./config.mjs";
+import { accessToken } from "./cloud.mjs";
+import { warn, log } from "./ui.mjs";
+
+const WEEK = 7 * 24 * 3600 * 1000;
+const FREE_VCPU_SECONDS = 240000;
+const FREE_GIB_SECONDS = 450000;
+const RUN_SERVICE_ID = "152E-C115-5142"; // Cloud Run in the billing catalog
+// The price list's name for each Cloud Run GPU type (runcoder deploys without zonal redundancy).
+const GPU_SKU = { "nvidia-rtx-pro-6000": "NVIDIA RTX Pro 6000 GPU", "nvidia-l4": "NVIDIA L4 GPU" };
+
+export function parseMemory(m) {
+  const n = parseFloat(m);
+  if (/Mi$/.test(m)) return n / 1024;
+  if (/G$/.test(m)) return (n * 1e9) / 2 ** 30;
+  return n; // Gi
+}
+
+async function getJson(url, token) {
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 200)}`);
+  return res.json();
+}
+
+function unitPrice(sku) {
+  const tiers = sku.pricingInfo?.[0]?.pricingExpression?.tieredRates || [];
+  const t = tiers.find((r) => !r.startUsageAmount) || tiers[0];
+  if (!t) return undefined;
+  return Number(t.unitPrice.units || 0) + (t.unitPrice.nanos || 0) / 1e9;
+}
+
+async function fetchPrices(s, regions, token) {
+  const gpuName = GPU_SKU[s.gpu];
+  if (!gpuName) throw new Error(`no price list name known for GPU type ${s.gpu}`);
+  const found = {};
+  let pageToken = "";
+  do {
+    const q = new URLSearchParams({ currencyCode: s.currency, pageSize: "5000" });
+    if (pageToken) q.set("pageToken", pageToken);
+    const page = await getJson(`${s.billingApi}/v1/services/${RUN_SERVICE_ID}/skus?${q}`, token);
+    for (const sku of page.skus || []) {
+      const d = sku.description || "";
+      for (const r of regions) {
+        if (!d.endsWith(` in ${r}`)) continue;
+        const p = (found[r] ||= {});
+        if (d.startsWith(`${gpuName} with no zonal redundancy`)) p.gpu = unitPrice(sku);
+        else if (d.startsWith("Services CPU (Instance-based billing)")) p.cpu = unitPrice(sku);
+        else if (d.startsWith("Services Memory (Instance-based billing)")) p.mem = unitPrice(sku);
+      }
+    }
+    pageToken = page.nextPageToken || "";
+  } while (pageToken);
+  for (const r of regions) {
+    const p = found[r];
+    if (!p || !(p.gpu > 0 && p.cpu > 0 && p.mem > 0)) throw new Error(`the price list has no ${s.gpu} prices for ${r}`);
+  }
+  return { currency: s.currency, gpu: s.gpu, fetched: new Date().toISOString(), regions: found };
+}
+
+async function prices(s, regions, token) {
+  const file = join(paths.state, `prices-${s.currency}-${s.gpu}.json`);
+  let cache;
+  try {
+    cache = JSON.parse(readFileSync(file, "utf8"));
+  } catch {}
+  const usable = cache && regions.every((r) => cache.regions?.[r]);
+  const label = (c, extra = "") => `Google's price list of ${c.fetched.slice(0, 10)}${extra}`;
+  if (usable && Date.now() - Date.parse(cache.fetched) < WEEK) return [cache, label(cache)];
+  try {
+    const live = await fetchPrices(s, regions, token);
+    mkdirSync(paths.state, { recursive: true });
+    writeFileSync(file, JSON.stringify(live, null, 1));
+    return [live, label(live)];
+  } catch (e) {
+    log(`price list: ${e.message}`);
+    if (usable) return [cache, label(cache, " (could not refresh it)")];
+    return [undefined, "unknown (Google's price list could not be read)"];
+  }
+}
+
+// Start of the current billing month: midnight Pacific time on the 1st.
+export function monthStart(now = new Date()) {
+  const la = (opts, d) => new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", ...opts }).formatToParts(d);
+  const parts = Object.fromEntries(la({ year: "numeric", month: "2-digit" }, now).map((p) => [p.type, p.value]));
+  const y = Number(parts.year);
+  const m = Number(parts.month);
+  const label = `${y}-${String(m).padStart(2, "0")}`;
+  for (const offset of [8, 7]) {
+    const d = new Date(Date.UTC(y, m - 1, 1, offset));
+    const hour = la({ hour: "numeric", hourCycle: "h23" }, d).find((p) => p.type === "hour").value;
+    if (Number(hour) === 0) return [d, label];
+  }
+  return [new Date(Date.UTC(y, m - 1, 1, 8)), label];
+}
+
+// Billable seconds per run this month: [{region, start, seconds}], oldest first.
+async function billedRuns(s, start, end, token) {
+  const filter = `metric.type="run.googleapis.com/container/billable_instance_time" AND resource.labels.service_name="${s.service}"`;
+  const byRun = new Map();
+  let pageToken = "";
+  do {
+    const q = new URLSearchParams({
+      filter,
+      "interval.startTime": start.toISOString(),
+      "interval.endTime": end.toISOString(),
+      "aggregation.alignmentPeriod": "300s",
+      "aggregation.perSeriesAligner": "ALIGN_SUM",
+    });
+    if (pageToken) q.set("pageToken", pageToken);
+    const page = await getJson(`${s.monitoringApi}/v3/projects/${s.project}/timeSeries?${q}`, token);
+    for (const ts of page.timeSeries || []) {
+      const region = ts.resource?.labels?.location || "?";
+      const key = `${region}/${ts.resource?.labels?.revision_name || "?"}`;
+      const run = byRun.get(key) || { region, start: Infinity, seconds: 0 };
+      for (const p of ts.points || []) {
+        const v = Number(p.value?.doubleValue ?? p.value?.int64Value ?? 0);
+        if (!(v > 0)) continue;
+        run.seconds += v;
+        run.start = Math.min(run.start, Date.parse(p.interval.endTime) - v * 1000);
+      }
+      byRun.set(key, run);
+    }
+    pageToken = page.nextPageToken || "";
+  } while (pageToken);
+  return [...byRun.values()].filter((r) => r.seconds > 0).sort((a, b) => a.start - b.start);
+}
+
+const round2 = (x) => Math.round(x * 100) / 100;
+
+// The month so far and the rates for `region`. Never throws; pricesOk / usageOk say what is known.
+export async function loadCost(s, region = s.regions[0]) {
+  const regions = [...new Set(["us-central1", ...s.regions])]; // us-central1 prices the free tier
+  const token = await accessToken();
+  const [list, source] = await prices(s, regions, token);
+  const [start, month] = monthStart();
+  let symbol = s.currency;
+  try {
+    symbol = new Intl.NumberFormat("en-US", { style: "currency", currency: s.currency }).formatToParts(0).find((p) => p.type === "currency").value;
+  } catch {}
+  const c = { month, symbol, prices: source, pricesOk: !!list, usageOk: false, monthCost: 0, freeLeft: 0, gpuPerS: 0, cpumemPerS: 0, sessions: [], credit: s.monthlyCredit };
+  if (!list) {
+    warn("Could not read Google's price list, so costs are unknown (details in the log).");
+    return c;
+  }
+  const gib = parseMemory(s.memory);
+  const rate = (r) => list.regions[r] || list.regions["us-central1"];
+  const cpumem = (p) => s.cpu * p.cpu + gib * p.mem;
+  const tier1 = list.regions["us-central1"];
+  c.gpuPerS = rate(region).gpu;
+  c.cpumemPerS = cpumem(rate(region));
+  c.freeLeft = s.freeTier ? FREE_VCPU_SECONDS * tier1.cpu + FREE_GIB_SECONDS * tier1.mem : 0;
+  try {
+    if (!s.project) throw new Error("no project set");
+    for (const r of await billedRuns(s, start, new Date(), token)) {
+      const p = rate(r.region);
+      const cm = r.seconds * cpumem(p);
+      const covered = Math.min(cm, c.freeLeft);
+      c.freeLeft -= covered;
+      const cost = r.seconds * p.gpu + cm - covered;
+      c.monthCost += cost;
+      c.sessions.push({ start: new Date(r.start), region: r.region, minutes: r.seconds / 60, cost });
+    }
+    c.usageOk = true;
+  } catch (e) {
+    log(`cloud monitoring: ${e.message}`);
+    warn("Could not read this month's billed time from Cloud Monitoring, so the credit left is unknown (details in the log).");
+  }
+  return c;
+}
+
+// ---------------------------------------------------------------- figures for the messages
+export const money = (c, x) => (c.pricesOk ? `${c.symbol}${round2(x).toFixed(2)}` : "an unknown amount");
+// Cost of `seconds` of this run: the GPU always, CPU and memory only past the free tier left.
+export const sessionCost = (c, seconds) => seconds * c.gpuPerS + Math.max(0, seconds * c.cpumemPerS - c.freeLeft);
+export const fullRate = (c) => (c.gpuPerS + c.cpumemPerS) * 3600;
+export function rateLine(c, seconds = 0) {
+  if (!c.pricesOk) return "an unknown hourly rate (no price list)";
+  const left = c.freeLeft - seconds * c.cpumemPerS;
+  if (left > 0) {
+    return `${c.symbol}${(c.gpuPerS * 3600).toFixed(2)} per hour while Cloud Run's free CPU and memory last (about ${Math.floor(left / c.cpumemPerS / 60)} more minutes), then ${c.symbol}${fullRate(c).toFixed(2)}`;
+  }
+  return `${c.symbol}${fullRate(c).toFixed(2)} per hour`;
+}
+export const costKnown = (c) => c.pricesOk && c.usageOk;
+export const monthUsed = (c, seconds = 0) => round2(c.monthCost) + round2(sessionCost(c, seconds));
+export const creditLeft = (c, seconds = 0) => c.credit - monthUsed(c, seconds);
+export function minutesLeft(c, seconds = 0) {
+  const left = creditLeft(c, seconds);
+  const free = Math.max(0, c.freeLeft - seconds * c.cpumemPerS);
+  const fs = free / c.cpumemPerS;
+  const t = left <= c.gpuPerS * fs ? left / c.gpuPerS : fs + (left - c.gpuPerS * fs) / (c.gpuPerS + c.cpumemPerS);
+  return Math.max(0, Math.floor(t / 60));
+}
+export const creditEnabled = (c) => c.credit > 0;
+export const creditUsedUp = (c, seconds = 0) => creditEnabled(c) && costKnown(c) && creditLeft(c, seconds) <= 0;
+export function creditLine(c, seconds = 0) {
+  if (!costKnown(c)) return "Credit left this month: unknown (see the warning above). Check Billing > Credits in the Cloud console.";
+  const used = money(c, monthUsed(c, seconds));
+  const left = creditLeft(c, seconds);
+  if (left > 0) {
+    return `Credit left this month: about ${money(c, left)} of ${money(c, c.credit)} (${used} billed to runcoder, about ${minutesLeft(c, seconds)} more GPU minutes).`;
+  }
+  return `Credit this month looks USED UP: ${used} billed to runcoder against ${money(c, c.credit)}. Further use is charged to your card.`;
+}

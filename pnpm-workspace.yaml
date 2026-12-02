@@ -1,0 +1,3 @@
+# Qwen Code's optional voice-input add-on ships prebuilt binaries; its install script is not run.
+allowBuilds:
+  '@qwen-code/audio-capture': false

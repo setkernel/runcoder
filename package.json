@@ -1,0 +1,23 @@
+{
+  "name": "@setkernel/runcoder",
+  "version": "0.1.0",
+  "description": "One command for a private open-source coding model on a Google Cloud Run GPU: starts it, opens Qwen Code, and deletes everything when you are done.",
+  "type": "module",
+  "bin": { "runcoder": "bin/runcoder.mjs" },
+  "files": ["bin", "src", "README.md", "LICENSE.md"],
+  "engines": { "node": ">=22" },
+  "os": ["darwin", "linux", "win32"],
+  "packageManager": "pnpm@12.25.1",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 --test-force-exit --test-timeout=300000 tests/",
+    "check": "node scripts/check.mjs"
+  },
+  "dependencies": {
+    "@qwen-code/qwen-code": "0.28.7",
+    "cross-spawn": "7.0.6"
+  },
+  "keywords": ["cloud-run", "gpu", "ollama", "qwen-code", "coding-assistant", "self-hosted", "gcloud"],
+  "license": "SEE LICENSE IN LICENSE.md",
+  "repository": { "type": "git", "url": "git+https://github.com/setkernel/runcoder.git" },
+  "homepage": "https://github.com/setkernel/runcoder#readme"
+}
