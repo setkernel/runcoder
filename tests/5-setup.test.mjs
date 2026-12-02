@@ -1,7 +1,7 @@
 // runcoder setup, the config file, and running before setup.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, existsSync, appendFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, appendFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { sandbox, start, once, startGoogle, calls } from "./helpers.mjs";
 
@@ -19,6 +19,11 @@ test("setup from flags, without a keyboard", async () => {
   assert.match(conf(ctx), /^RUNCODER_MONTHLY_CREDIT=14\.25$/m);
   assert.match(r.out, /Ready\. A GPU session bills CA\$1\.87 per hour/);
   assert.doesNotMatch(calls(ctx), /services enable|run deploy/);
+  // the account shows on screen but never reaches the log, which users may share
+  assert.match(r.out, /logged in as tester@example\.com/);
+  const logs = readdirSync(join(ctx.state, "logs")).map((f) => readFileSync(join(ctx.state, "logs", f), "utf8")).join("");
+  assert.match(logs, /logged in as <account>/);
+  assert.doesNotMatch(logs, /@example\.com/);
 });
 
 test("setup with a keyboard: pick a project by number, agree to an API, type the credit", async () => {

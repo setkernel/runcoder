@@ -19,9 +19,13 @@ for (const f of readdirSync(paths.logs)) {
   } catch {}
 }
 
+// The log may be shared to get help, so it never holds an account name: gcloud logins (and the
+// errors gcloud prints, which name them) are email addresses, written here as <account>.
+const accounts = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/g;
 export function log(text) {
+  const line = String(text).replace(accounts, "<account>");
   try {
-    appendFileSync(logFile, text.endsWith("\n") ? text : `${text}\n`);
+    appendFileSync(logFile, line.endsWith("\n") ? line : `${line}\n`);
   } catch {}
 }
 // A closed window takes the terminal with it, and a write to it then fails later, as an 'error'
