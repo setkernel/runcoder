@@ -24,6 +24,11 @@ export function log(text) {
     appendFileSync(logFile, text.endsWith("\n") ? text : `${text}\n`);
   } catch {}
 }
+// A closed window takes the terminal with it, and a write to it then fails later, as an 'error'
+// event (EIO, or EPIPE on a pipe) rather than a throw. Unhandled, that would end runcoder before
+// it deletes the server. Drop those writes; the log file keeps every line.
+for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+
 export function say(text) {
   const line = `${stamp()} ${text}`;
   try {

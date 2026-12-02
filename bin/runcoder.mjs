@@ -34,7 +34,7 @@ if (["version", "--version", "-v"].includes(cmd)) {
   process.exit(0);
 }
 
-const { say, Stop, logFile } = await import("../src/ui.mjs");
+const { say, Stop, logFile, log } = await import("../src/ui.mjs");
 const { cleanup, cmdUp, cmdStatus, cmdCredit, cmdDown } = await import("../src/session.mjs");
 const { cmdSetup } = await import("../src/setup.mjs");
 
@@ -46,6 +46,14 @@ async function finish(rc) {
 }
 // Ctrl+C, a closed window (SIGHUP, also on Windows) or a kill all end in the same cleanup.
 for (const [sig, rc] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.on(sig, () => finish(rc));
+// Any error nothing else caught still ends in cleanup, so the server is deleted; during cleanup it is
+// logged and cleanup carries on.
+for (const ev of ["uncaughtException", "unhandledRejection"]) {
+  process.on(ev, (e) => {
+    log(`${ev}: ${e?.stack || e}`);
+    finish(1);
+  });
+}
 
 try {
   const s = loadSettings();

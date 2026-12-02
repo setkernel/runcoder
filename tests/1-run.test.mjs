@@ -1,7 +1,9 @@
 // A normal run, Ctrl+C, closing the window, and falling back to the second region.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { sandbox, start, startGoogle, noService, touch, killLeftovers, windows } from "./helpers.mjs";
+import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { sandbox, start, startGoogle, noService, touch, calls, killLeftovers, windows } from "./helpers.mjs";
 
 let server;
 before(async () => (server = await startGoogle()));
@@ -38,6 +40,22 @@ test("closing the window (SIGHUP) deletes everything", { skip: windows && "signa
   await r.done(30);
   assert.ok(r.has("Done: runcoder is deleted"), r.out());
   assert.ok(noService(ctx));
+});
+
+// A closed window takes the terminal with it: every later write fails. Destroying the pipes makes
+// runcoder's writes fail the same way (EPIPE here, EIO on a real terminal).
+test("closing the window after the terminal is gone still deletes everything", { skip: windows && "signals differ on Windows" }, async () => {
+  const ctx = sandbox("t3b");
+  const r = start(ctx);
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  r.child.stdout.destroy();
+  r.child.stderr.destroy();
+  r.child.kill("SIGHUP");
+  assert.equal(await r.done(60), 129);
+  assert.ok(noService(ctx), calls(ctx));
+  const logs = readdirSync(join(ctx.state, "logs")).map((f) => readFileSync(join(ctx.state, "logs", f), "utf8")).join("");
+  assert.match(logs, /Done: runcoder is deleted/);
+  assert.ok(!existsSync(join(ctx.state, "lock")));
 });
 
 test("falls back to the next region and cleans both", async () => {
