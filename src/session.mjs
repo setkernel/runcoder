@@ -39,8 +39,9 @@ async function lock() {
     other = JSON.parse(readFileSync(paths.lock, "utf8"));
   } catch {}
   // Only the runcoder that wrote the lock counts: a process ID reused since has another command
-  // line. If the command line could not be read then, any live process with that ID counts.
-  if (other.pid && alive(other.pid) && (!other.command || (await commandOf(other.pid)) === other.command)) {
+  // line. If the command line could not be read, then or now, any live process with that ID counts.
+  const now = other.pid && alive(other.pid) ? await commandOf(other.pid) : null;
+  if (now !== null && (!other.command || !now || now === other.command)) {
     die(`runcoder is already running (process ${other.pid}). Use that window, or run: runcoder down`);
   }
   rmSync(paths.lock, { recursive: true, force: true });
