@@ -22,14 +22,21 @@ test("one billed hour costs only the GPU while the free tier lasts", async () =>
   const c = (await once(ctx, ["credit"])).out;
   assert.match(c, /us-central1\s+60\.0 min {2}CA\$1\.87/);
   assert.match(c, /Total CA\$1\.87: GPU time plus CPU and memory beyond Cloud Run's free tier \(CA\$4\.77 of it left/);
-  assert.match(c, /about CA\$12\.37 of CA\$14\.24 \(CA\$1\.87 billed to runcoder, about 226 more GPU minutes\)/);
+  assert.match(c, /about CA\$12\.37 of CA\$14\.24 \(CA\$1\.87 billed by Cloud Run in this project, about 226 more GPU minutes\)/);
+});
+
+test("credit counts every Cloud Run service in the project, also one under an earlier name", async () => {
+  const ctx = sandbox("t20b", { billed: [...hour, ["us-central1", "coder-00003-xyz", 3600, "coder"]] });
+  const c = (await once(ctx, ["credit"])).out;
+  assert.match(c, /60\.0 min {2}CA\$1\.87 {2}\(service coder\)/);
+  assert.match(c, /CA\$3\.74 billed by Cloud Run in this project/);
 });
 
 test("credit used up: asks first, n stops, y goes ahead at the full rate", async () => {
   const used = [["us-central1", "runcoder-00001-bbb", 20000]];
   let ctx = sandbox("t21", { billed: used });
   let r = start(ctx);
-  assert.ok(await r.waitFor("looks USED UP: CA$17.78 billed to runcoder", 20), r.out());
+  assert.ok(await r.waitFor("looks USED UP: CA$17.78 billed by Cloud Run in this project", 20), r.out());
   assert.ok(await r.waitFor("Press y to go ahead", 5), r.out());
   r.press("n");
   assert.equal(await r.done(), 1);

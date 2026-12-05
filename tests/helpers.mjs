@@ -50,8 +50,8 @@ export async function startGoogle() {
     }
     if (path.endsWith("/timeSeries")) {
       const end = new Date(Date.now() - 600e3).toISOString();
-      const timeSeries = google.billed.map(([region, rev, seconds]) => ({
-        resource: { labels: { location: region, revision_name: rev, service_name: "runcoder" } },
+      const timeSeries = google.billed.map(([region, rev, seconds, service = "runcoder"]) => ({
+        resource: { labels: { location: region, revision_name: rev, service_name: service } },
         points: [{ interval: { endTime: end }, value: { doubleValue: seconds } }],
       }));
       return json(timeSeries.length ? { timeSeries } : {});

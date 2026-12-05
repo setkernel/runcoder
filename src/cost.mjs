@@ -1,6 +1,7 @@
 // Cost and credit from Google's own numbers.
 //
-// Usage: Cloud Monitoring's run.googleapis.com/container/billable_instance_time for the service,
+// Usage: Cloud Monitoring's run.googleapis.com/container/billable_instance_time for every Cloud Run
+// service in the project (all of it uses the credit, also runs under an earlier RUNCODER_SERVICE),
 // the time Google bills, per revision (one per run), a few minutes behind. The running session is
 // added from its own clock, which slightly overcounts the deploy.
 // Prices: Google's price list (Cloud Billing catalog) in the billing account's currency, cached for
@@ -102,7 +103,7 @@ export function monthStart(now = new Date()) {
 
 // Billable seconds per run this month: [{region, start, seconds}], oldest first.
 async function billedRuns(s, start, end, token) {
-  const filter = `metric.type="run.googleapis.com/container/billable_instance_time" AND resource.labels.service_name="${s.service}"`;
+  const filter = `metric.type="run.googleapis.com/container/billable_instance_time"`;
   const byRun = new Map();
   let pageToken = "";
   do {
@@ -117,8 +118,9 @@ async function billedRuns(s, start, end, token) {
     const page = await getJson(`${s.monitoringApi}/v3/projects/${s.project}/timeSeries?${q}`, token);
     for (const ts of page.timeSeries || []) {
       const region = ts.resource?.labels?.location || "?";
-      const key = `${region}/${ts.resource?.labels?.revision_name || "?"}`;
-      const run = byRun.get(key) || { region, revision: ts.resource?.labels?.revision_name || "", start: Infinity, seconds: 0 };
+      const service = ts.resource?.labels?.service_name || "?";
+      const key = `${region}/${service}/${ts.resource?.labels?.revision_name || "?"}`;
+      const run = byRun.get(key) || { region, service, revision: ts.resource?.labels?.revision_name || "", start: Infinity, seconds: 0 };
       for (const p of ts.points || []) {
         const v = Number(p.value?.doubleValue ?? p.value?.int64Value ?? 0);
         if (!(v > 0)) continue;
@@ -168,7 +170,7 @@ export async function loadCost(s, region = s.regions[0]) {
       c.freeLeft -= covered;
       const cost = r.seconds * p.gpu * sh.gpus + cm - covered;
       c.monthCost += cost;
-      c.sessions.push({ start: new Date(r.start), region: r.region, minutes: r.seconds / 60, cost, gpus: sh.gpus });
+      c.sessions.push({ start: new Date(r.start), region: r.region, service: r.service, minutes: r.seconds / 60, cost, gpus: sh.gpus });
     }
     c.usageOk = true;
   } catch (e) {
@@ -208,7 +210,7 @@ export function creditLine(c, seconds = 0) {
   const used = money(c, monthUsed(c, seconds));
   const left = creditLeft(c, seconds);
   if (left > 0) {
-    return `Credit left this month: about ${money(c, left)} of ${money(c, c.credit)} (${used} billed to runcoder, about ${minutesLeft(c, seconds)} more GPU minutes).`;
+    return `Credit left this month: about ${money(c, left)} of ${money(c, c.credit)} (${used} billed by Cloud Run in this project, about ${minutesLeft(c, seconds)} more GPU minutes).`;
   }
-  return `Credit this month looks USED UP: ${used} billed to runcoder against ${money(c, c.credit)}. Further use is charged to your card.`;
+  return `Credit this month looks USED UP: ${used} billed by Cloud Run in this project against ${money(c, c.credit)}. Further use is charged to your card.`;
 }
