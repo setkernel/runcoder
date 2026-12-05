@@ -11,10 +11,10 @@ import { killTree } from "../src/proc.mjs";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const BIN = join(ROOT, "bin", "runcoder.mjs");
-// The test files run in parallel, each in its own process, so each has its own two local ports
-// (PORT and PORT + 1) from the number its name starts with: 1-run.test.mjs gets 18437 and 18438.
+// The test files run in parallel, each in its own process, so each has its own four local ports
+// (PORT to PORT + 3: a run uses PORT for its relay and PORT + 1 for its tunnel, a second run the two above) from the number its name starts with.
 const fileNumber = Number(basename(process.argv[1] ?? "").match(/^(\d+)-/)?.[1] ?? 0);
-export const PORT = 18435 + 2 * fileNumber;
+export const PORT = 18435 + 4 * fileNumber;
 export const windows = process.platform === "win32";
 const TMP = join(ROOT, "tests", "tmp");
 

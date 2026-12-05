@@ -74,7 +74,7 @@ test("a refused second run does not close the first run's Qwen Code", async () =
   assert.ok(await r.waitFor("Press q here", 60), r.out());
   const w = openWindow(ctx);
   await sleep(4);
-  const second = await once(ctx, ["-n", ctx.work], { RUNCODER_PORT: String(PORT + 1) });
+  const second = await once(ctx, ["-n", ctx.work], { RUNCODER_PORT: String(PORT + 2) });
   assert.match(second.out, /already running/);
   assert.doesNotMatch(second.out, /Closed Qwen Code/);
   assert.equal(w.exitCode, null, "Qwen Code was closed");
@@ -95,10 +95,10 @@ test("the time limit stops the run", async () => {
 test("e at the warning extends the time limit; with no e it stops at the new limit", async () => {
   const ctx = sandbox("t14b");
   const r = start(ctx, undefined, { env: { RUNCODER_MAX_MINUTES: "1", RUNCODER_EXTEND_MINUTES: "1" } });
-  assert.ok(await r.waitFor("Stopping by itself in 1 minute (limit 1 minutes). Press e to add another 1 minutes.", 60), r.out());
+  assert.ok(await r.waitFor("Stopping by itself in 1 minute (limit 1 minutes) unless you are still using it. Press e to add another 1 minutes.", 60), r.out());
   r.press("e");
   assert.ok(await r.waitFor("Extended by 1 minutes: now stops by itself after 2 minutes.", 10), r.out());
-  assert.ok(await r.waitFor("(limit 2 minutes). Press e", 10), r.out()); // asked again near the new end
+  assert.ok(await r.waitFor("(limit 2 minutes) unless you are still using it. Press e", 10), r.out()); // asked again near the new end
   assert.ok(await r.waitFor("Reached the 2-minute limit; shutting down.", 60), r.out());
   assert.ok(!r.has("Reached the 1-minute limit"), r.out());
   await r.done();
@@ -119,6 +119,44 @@ test("extending is off with RUNCODER_EXTEND_MINUTES=0 and without a keyboard", a
   const n = await once(ctx, ["-n", ctx.work], { RUNCODER_MAX_MINUTES: "1" });
   assert.match(n.out, /Reached the 1-minute limit/);
   assert.doesNotMatch(n.out, /Press e|extend it near the end/);
+});
+
+// Qwen Code's requests reach the model through runcoder's relay on RUNCODER_PORT; this sends them the same way.
+function useModel(r) {
+  const timer = setInterval(() => {
+    fetch(`http://127.0.0.1:${PORT}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }] }) })
+      .then((res) => res.arrayBuffer())
+      .catch(() => {});
+  }, 1000);
+  return () => clearInterval(timer);
+}
+
+test("in use at the time limit: extends by itself instead of stopping; stops once unused", async () => {
+  const ctx = sandbox("t14e");
+  const r = start(ctx, undefined, { env: { RUNCODER_MAX_MINUTES: "1", RUNCODER_EXTEND_MINUTES: "1", RUNCODER_IDLE_MINUTES: "1" }, keyboard: false });
+  assert.ok(await r.waitFor("Stopping by itself in 1 minute (limit 1 minutes) unless you are still using it.", 60), r.out());
+  const stop = useModel(r); // from the start, so the 1-minute idle stop never comes while it is used
+  assert.ok(await r.waitFor("You are still using it: extended by 1 minutes, now stops by itself after 2 minutes", 30), r.out());
+  stop();
+  assert.ok(!r.has("Reached the 1-minute limit"), r.out());
+  // Unused from here: it stops (the idle stop or the next limit, whichever comes first).
+  assert.ok(await r.waitFor("shutting down", 60), r.out());
+  await r.done();
+  assert.ok(noService(ctx));
+});
+
+test("unused: warns, use cancels the warning, then stops after the idle time", async () => {
+  const ctx = sandbox("t14f");
+  const r = start(ctx, undefined, { env: { RUNCODER_IDLE_MINUTES: "1" } });
+  assert.ok(await r.waitFor("Not used for 1 minute; stopping in 1 minute unless you use it (or press e).", 60), r.out());
+  const stop = useModel(r);
+  await sleep(8);
+  stop();
+  assert.ok(!r.has("shutting down"), r.out());
+  assert.ok(await r.waitFor("Not used for 1 minute; shutting down.", 60), r.out());
+  assert.equal(r.out().match(/stopping in 1 minute unless/g)?.length, 2, r.out()); // warned again after the use
+  await r.done();
+  assert.ok(noService(ctx));
 });
 
 test("not logged in: explains, starts nothing", async () => {
