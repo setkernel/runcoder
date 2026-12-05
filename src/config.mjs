@@ -112,6 +112,11 @@ export function parseMemory(m) {
 
 // Why Cloud Run would refuse this GPU, CPU and memory, or "" if it accepts them (Google's
 // documented limits, checked before anything is deployed).
+// Half an RTX PRO 6000 is a Cloud Run preview, offered only here for now (Google's deploy error
+// lists the regions); a full GPU may run in any region.
+export const HALF_GPU_REGIONS = ["us-central1"];
+export const deployRegions = (s) => (s.gpus === 0.5 ? s.regions.filter((r) => HALF_GPU_REGIONS.includes(r)) : s.regions);
+
 export function shapeProblem(s) {
   const gib = parseMemory(s.memory);
   const size = `RUNCODER_GPUS=${s.gpus}, RUNCODER_CPU=${s.cpu}, RUNCODER_MEMORY=${s.memory}`;
@@ -123,6 +128,9 @@ export function shapeProblem(s) {
     if (s.gpus === 1 && (s.cpu < 20 || gib < 80)) return `A full RTX PRO 6000 needs at least 20 CPU and 80Gi of memory (${size}).`;
     if (s.gpus === 0.5 && (![10, 12, 14, 16].includes(s.cpu) || gib < 40 || gib > 4 * s.cpu)) {
       return `Half an RTX PRO 6000 needs 10, 12, 14 or 16 CPU and 40Gi to 4Gi per CPU of memory (${size}).`;
+    }
+    if (s.gpus === 0.5 && !deployRegions(s).length) {
+      return `Half an RTX PRO 6000 runs only in ${HALF_GPU_REGIONS.join(" ")} for now, not in RUNCODER_REGIONS=${s.regions.join(" ")}.`;
     }
   }
   return "";

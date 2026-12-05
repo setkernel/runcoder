@@ -2,7 +2,7 @@
 // the signing in (`gcloud auth login`); runcoder keeps no credentials of its own.
 
 import { run, sleep } from "./proc.mjs";
-import { revisionSuffix } from "./config.mjs";
+import { deployRegions, revisionSuffix } from "./config.mjs";
 import { say, warn, die, log } from "./ui.mjs";
 
 export function gcloud(s, args, opts) {
@@ -106,12 +106,15 @@ export async function preflight(s) {
 // Starts the GPU service, trying each region in turn. Returns the region it runs in, or null once
 // aborted() is true (cleanup has started): no further region is tried.
 export async function deploy(s, onAttempt, aborted = () => false) {
-  for (const region of s.regions) {
+  const regions = deployRegions(s);
+  for (const region of regions) {
     if (aborted()) return null;
     say(`Starting the GPU server in ${region} (takes 1-2 minutes)...`);
     onAttempt(region);
+    // Half a GPU is a preview feature: Cloud Run takes it only on a service marked BETA, which
+    // gcloud's beta track does (gcloud run deploy has no flag for it).
     const r = await gcloud(s, [
-      "run", "deploy", s.service, `--region=${region}`, `--image=${s.image}`,
+      ...(s.gpus === 0.5 ? ["beta"] : []), "run", "deploy", s.service, `--region=${region}`, `--image=${s.image}`,
       `--cpu=${s.cpu}`, `--memory=${s.memory}`, `--gpu=${s.gpus}`, `--gpu-type=${s.gpu}`, "--no-gpu-zonal-redundancy",
       `--revision-suffix=${revisionSuffix(s)}`,
       "--no-cpu-throttling", "--min-instances=0", "--max-instances=1", "--concurrency=4", "--timeout=3600",
@@ -128,5 +131,5 @@ export async function deploy(s, onAttempt, aborted = () => false) {
     warn(`Could not start in ${region}: ${err.slice(0, 220)}`);
     await gcloud(s, ["run", "services", "delete", s.service, `--region=${region}`]);
   }
-  die(`Could not start the GPU server in any of: ${s.regions.join(" ")}.`);
+  die(`Could not start the GPU server in any of: ${regions.join(" ")}.`);
 }

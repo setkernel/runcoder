@@ -109,7 +109,7 @@ Cloud Run gives each server one GPU of one of these sizes, nothing bigger:
 | GPU | Memory | Settings | GPU price, December 2026 (CAD, us-central1) |
 | --- | --- | --- | --- |
 | NVIDIA RTX PRO 6000 (default) | 96 GB | `RUNCODER_GPUS=1`, 20 CPU, 80Gi | CA$1.87 an hour |
-| Half an RTX PRO 6000 (Cloud Run preview; us-central1 and europe-west4) | 48 GB | `RUNCODER_GPUS=0.5`, 10 CPU, 40Gi | about CA$0.94 an hour (see below) |
+| Half an RTX PRO 6000 (Cloud Run preview; us-central1 only) | 48 GB | `RUNCODER_GPUS=0.5`, 10 CPU, 40Gi | about CA$0.94 an hour (see below) |
 | NVIDIA L4 | 24 GB | `RUNCODER_GPU=nvidia-l4`, `RUNCODER_CPU=8`, `RUNCODER_MEMORY=32Gi` | CA$0.96 an hour |
 
 CPU and memory are billed on top, after Cloud Run's free tier (see [Cost](#cost)). runcoder checks
@@ -130,6 +130,11 @@ RUNCODER_MODEL=qwen4:35b-a3b
 RUNCODER_IMAGE=ollama/ollama:0.40.21
 RUNCODER_GPUS=0.5
 ```
+
+**Half a GPU is a Cloud Run preview.** Google offers it only in `us-central1` for now, so runcoder
+tries no other region with it, and deploys it with `gcloud beta run deploy` (Cloud Run accepts it only
+on a service marked as beta). If `gcloud beta` is missing, install it with
+`gcloud components install beta`.
 
 **Half-GPU pricing is an assumption.** Google lists no separate price for half a GPU and counts its
 quota in thousandths of a GPU, so runcoder prices it at half the full GPU's price. Compare
