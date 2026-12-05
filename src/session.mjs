@@ -367,11 +367,11 @@ export async function cmdStatus(s) {
 export async function cmdCredit(s) {
   if (!s.project) die("No Google Cloud project is set. Run: runcoder setup");
   const c = await cost.loadCost(s);
-  say(`${s.service} runs this billing month (${c.month}, Pacific time), as Google bills them:`);
+  say(`Cloud Run runs in ${s.project} this billing month (${c.month}, Pacific time), as Google bills them:`);
   if (!c.sessions.length) say("  none yet");
   for (const r of c.sessions) {
     const when = r.start.toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
-    console.log(`  ${when}  ${r.region.padEnd(12)} ${r.minutes.toFixed(1).padStart(6)} min  ${cost.money(c, r.cost)}${r.gpus === 0.5 ? "  (half GPU)" : ""}`);
+    console.log(`  ${when}  ${r.region.padEnd(12)} ${r.minutes.toFixed(1).padStart(6)} min  ${cost.money(c, r.cost)}${r.gpus === 0.5 ? "  (half GPU)" : ""}${r.service !== s.service ? `  (service ${r.service})` : ""}`);
   }
   if (cost.costKnown(c)) {
     say(`Total ${cost.money(c, cost.monthUsed(c))}: GPU time plus CPU and memory beyond Cloud Run's free tier (${cost.money(c, c.freeLeft)} of it left this month).`);

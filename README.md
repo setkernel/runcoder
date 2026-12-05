@@ -96,7 +96,10 @@ per computer, and your computer is kept awake while it runs.
 
 runcoder reads two things from Google, so its numbers match your bill rather than a guess:
 
-- **billed time**: Cloud Monitoring's `billable_instance_time` for the service, per session;
+- **billed time**: Cloud Monitoring's `billable_instance_time` for every Cloud Run service in the
+  project, per session (all of it uses the credit, also runs under another `RUNCODER_SERVICE`; a
+  service runcoder did not make is counted at runcoder's full-GPU size, so keep the project for
+  runcoder);
 - **prices**: the Cloud Billing price list, in your billing account's currency.
 
 The default server (an NVIDIA RTX PRO 6000 GPU with 20 vCPU and 80 GiB) is billed for the GPU,
