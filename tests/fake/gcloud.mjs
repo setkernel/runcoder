@@ -13,6 +13,7 @@ const argv = process.argv.slice(2);
 appendFileSync(join(F, "calls.log"), `gcloud ${argv.join(" ")}\n`);
 const flag = (name) => argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? "";
 const words = argv.filter((a) => !a.startsWith("--"));
+if (words[0] === "beta") words.shift(); // the beta track runs the same commands
 const cmd = words.join(" ");
 const region = flag("region");
 const has = (f) => existsSync(join(F, f));

@@ -2,7 +2,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync, linkSync, rmSync, statSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { paths, configExists } from "./config.mjs";
+import { paths, configExists, shapeProblem } from "./config.mjs";
 import { serviceRegions, deleteEverything, activeInstances, preflight, deploy } from "./cloud.mjs";
 import * as cost from "./cost.mjs";
 import { Tunnel, httpCode, modelReady, freePort, waitForTunnel, waitForModel, warmModel, keepAwake } from "./tunnel.mjs";
@@ -240,10 +240,12 @@ export async function cmdUp(s, argv, quit) {
     die(`Folder not found: ${dir}`);
   }
   if (!configExists() && !s.project) die("runcoder is not set up yet. Run: runcoder setup");
+  const problem = shapeProblem(s);
+  if (problem) die(`${problem} Nothing was started.`);
   state.s = s;
   startKeyboard(s.interactive);
   await lock();
-  say(`runcoder: ${s.model} on a Cloud Run GPU (${s.gpu}), for Qwen Code in ${workdir}. Log: ${logFile}`);
+  say(`runcoder: ${s.model} on ${s.gpus === 0.5 ? "half a" : "a"} Cloud Run GPU (${s.gpu}), for Qwen Code in ${workdir}. Log: ${logFile}`);
   await preflight(s);
   state.c = await cost.loadCost(s);
   const c = state.c;
@@ -322,7 +324,7 @@ export async function cmdCredit(s) {
   if (!c.sessions.length) say("  none yet");
   for (const r of c.sessions) {
     const when = r.start.toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
-    console.log(`  ${when}  ${r.region.padEnd(12)} ${r.minutes.toFixed(1).padStart(6)} min  ${cost.money(c, r.cost)}`);
+    console.log(`  ${when}  ${r.region.padEnd(12)} ${r.minutes.toFixed(1).padStart(6)} min  ${cost.money(c, r.cost)}${r.gpus === 0.5 ? "  (half GPU)" : ""}`);
   }
   if (cost.costKnown(c)) {
     say(`Total ${cost.money(c, cost.monthUsed(c))}: GPU time plus CPU and memory beyond Cloud Run's free tier (${cost.money(c, c.freeLeft)} of it left this month).`);

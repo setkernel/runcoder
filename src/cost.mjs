@@ -11,7 +11,8 @@
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { paths } from "./config.mjs";
+import { paths, parseMemory, revisionShape } from "./config.mjs";
+export { parseMemory };
 import { accessToken } from "./cloud.mjs";
 import { warn, log } from "./ui.mjs";
 
@@ -21,13 +22,6 @@ const FREE_GIB_SECONDS = 450000;
 const RUN_SERVICE_ID = "152E-C115-5142"; // Cloud Run in the billing catalog
 // The price list's name for each Cloud Run GPU type (runcoder deploys without zonal redundancy).
 const GPU_SKU = { "nvidia-rtx-pro-6000": "NVIDIA RTX Pro 6000 GPU", "nvidia-l4": "NVIDIA L4 GPU" };
-
-export function parseMemory(m) {
-  const n = parseFloat(m);
-  if (/Mi$/.test(m)) return n / 1024;
-  if (/G$/.test(m)) return (n * 1e9) / 2 ** 30;
-  return n; // Gi
-}
 
 async function getJson(url, token) {
   const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) });
@@ -124,7 +118,7 @@ async function billedRuns(s, start, end, token) {
     for (const ts of page.timeSeries || []) {
       const region = ts.resource?.labels?.location || "?";
       const key = `${region}/${ts.resource?.labels?.revision_name || "?"}`;
-      const run = byRun.get(key) || { region, start: Infinity, seconds: 0 };
+      const run = byRun.get(key) || { region, revision: ts.resource?.labels?.revision_name || "", start: Infinity, seconds: 0 };
       for (const p of ts.points || []) {
         const v = Number(p.value?.doubleValue ?? p.value?.int64Value ?? 0);
         if (!(v > 0)) continue;
@@ -155,23 +149,26 @@ export async function loadCost(s, region = s.regions[0]) {
     warn("Could not read Google's price list, so costs are unknown (details in the log).");
     return c;
   }
-  const gib = parseMemory(s.memory);
   const rate = (r) => list.regions[r] || list.regions["us-central1"];
-  const cpumem = (p) => s.cpu * p.cpu + gib * p.mem;
+  // Half a GPU is billed as half the GPU's price (Google counts its quota in milliGPUs and lists no
+  // separate price): an assumption the README asks users to check against their bill.
+  const cpumem = (p, sh) => sh.cpu * p.cpu + sh.gib * p.mem;
+  const now = { gpus: s.gpus, cpu: s.cpu, gib: parseMemory(s.memory) };
   const tier1 = list.regions["us-central1"];
-  c.gpuPerS = rate(region).gpu;
-  c.cpumemPerS = cpumem(rate(region));
+  c.gpuPerS = rate(region).gpu * s.gpus;
+  c.cpumemPerS = cpumem(rate(region), now);
   c.freeLeft = s.freeTier ? FREE_VCPU_SECONDS * tier1.cpu + FREE_GIB_SECONDS * tier1.mem : 0;
   try {
     if (!s.project) throw new Error("no project set");
     for (const r of await billedRuns(s, start, new Date(), token)) {
       const p = rate(r.region);
-      const cm = r.seconds * cpumem(p);
+      const sh = revisionShape(r.revision, s);
+      const cm = r.seconds * cpumem(p, sh);
       const covered = Math.min(cm, c.freeLeft);
       c.freeLeft -= covered;
-      const cost = r.seconds * p.gpu + cm - covered;
+      const cost = r.seconds * p.gpu * sh.gpus + cm - covered;
       c.monthCost += cost;
-      c.sessions.push({ start: new Date(r.start), region: r.region, minutes: r.seconds / 60, cost });
+      c.sessions.push({ start: new Date(r.start), region: r.region, minutes: r.seconds / 60, cost, gpus: sh.gpus });
     }
     c.usageOk = true;
   } catch (e) {
