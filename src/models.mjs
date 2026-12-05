@@ -16,7 +16,16 @@ export const MODELS = [
   { name: "glm-4.7-flash", tag: "glm-4.7-flash:q8_0", gb: 32, gpus: 0.5, image: NEW, about: "Z.ai's small GLM" },
   { name: "nemotron", tag: "nemotron-3.5-lightning:30b-a3b-q8_0", gb: 35, gpus: 0.5, image: NEW, about: "NVIDIA's; 1M-token context" },
   { name: "gpt-oss", tag: "gpt-oss:120b", gb: 65, gpus: 1, image: NEW, about: "OpenAI's open model; needs the full GPU" },
+  // From Hugging Face in parts, built on the server (src/hf.mjs) with the official qwen4's renderer,
+  // tool-call parser and settings (read from Ollama's registry, 2026-12-05).
+  {
+    name: "qwen4-abliterated", tag: "hf.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF:UD-Q4_K_XL", gb: 36, gpus: 0.5, image: NEW,
+    about: "Qwen4 with refusals removed (by SC117, on Hugging Face); built on the server, so its download takes longer",
+    renderer: "qwen4", parser: "qwen4", params: { temperature: 1, top_k: 20, top_p: 0.95, min_p: 0, presence_penalty: 0, repeat_penalty: 1 },
+  },
 ];
+// The list entry for a model the server builds itself, if s.model is one.
+export const builtModel = (model) => MODELS.find((m) => m.tag === model && m.renderer);
 
 const gpuText = (gpus) => (gpus === 0.5 ? "half GPU (48 GB)" : "full GPU (96 GB)");
 
@@ -24,7 +33,7 @@ export function cmdModels(s) {
   say("Models runcoder knows (runcoder model NAME picks one; any other Ollama model works through RUNCODER_MODEL):");
   MODELS.forEach((m, i) => {
     const now = m.tag === s.model ? "  <- set now" : "";
-    say(`  ${i + 1}. ${m.name.padEnd(14)} ${String(m.gb).padStart(3)} GB  ${gpuText(m.gpus)}  ${m.about}${now}`);
+    say(`  ${i + 1}. ${m.name.padEnd(18)} ${String(m.gb).padStart(3)} GB  ${gpuText(m.gpus)}  ${m.about}${now}`);
   });
   if (!MODELS.some((m) => m.tag === s.model)) say(`Set now: ${s.model} (not in this list).`);
 }

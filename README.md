@@ -135,6 +135,14 @@ checked December 2026):
 | `glm-4.7-flash` | `glm-4.7-flash:q8_0` | 32 GB | half | Z.ai's small GLM |
 | `nemotron` | `nemotron-3.5-lightning:30b-a3b-q8_0` | 35 GB | half | NVIDIA's; 1M-token context |
 | `gpt-oss` | `gpt-oss:120b` | 65 GB | full | OpenAI's open model |
+| `qwen4-abliterated` | `hf.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF:UD-Q4_K_XL` | 36 GB | half | Qwen4 with refusals removed, from Hugging Face; see below |
+
+`qwen4-abliterated` is Qwen4 with its refusals edited out by a Hugging Face user (SC117); its card
+calls it a research release and measured no coding or tool-call quality. Hugging Face holds it as
+two parts, which `ollama pull` cannot take, so the server builds it: it installs curl, streams each
+part from Hugging Face into Ollama (which checks each part's SHA-256), and creates the model with the
+official Qwen4's chat renderer and tool-call parser. The download shows as "part 1 of 2" and a running
+total of GB.
 
 Only `qwen3.8` has had a real session with runcoder so far. Any other Ollama model works too: set
 `RUNCODER_MODEL` (and `RUNCODER_GPUS`, `RUNCODER_IMAGE` if it needs them) in the config file. On an

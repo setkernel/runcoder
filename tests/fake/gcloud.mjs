@@ -53,7 +53,7 @@ else if (cmd === "run services list") {
   // The fake tunnel: a fake Ollama on the local port, in this process, so its command line reads
   // "... run services proxy <service> ..." like the real one.
   const readyAfter = Number(has("ready_after") ? readFileSync(join(F, "ready_after"), "utf8") : 4);
-  await startOllama({ port: Number(flag("port")), model: "qwen3.8:27b-q8_0", readyAfter, emptyFile: join(F, "empty"), logFile: join(F, "mock.log") }).catch((e) => fail(`ERROR: ${e.message}`));
+  await startOllama({ port: Number(flag("port")), model: process.env.RUNCODER_MODEL || "qwen3.8:27b-q8_0", readyAfter, emptyFile: join(F, "empty"), logFile: join(F, "mock.log") }).catch((e) => fail(`ERROR: ${e.message}`));
 } else if (cmd.startsWith("run services logs read")) {
   out("2026-12-02 07:15:20 pulling 30e51a7cb1cf:  54% ▕██   ▏  16 GB/ 30 GB   59 MB/s  4m01s\x1b[K\x1b[?25hpulling manifest\n");
 } else fail(`fake gcloud: unhandled: ${cmd}`, 2);

@@ -3,6 +3,8 @@
 
 import { run, sleep } from "./proc.mjs";
 import { deployRegions, revisionSuffix } from "./config.mjs";
+import { builtModel } from "./models.mjs";
+import { hfFiles, importScript } from "./hf.mjs";
 import { say, warn, die, log } from "./ui.mjs";
 
 export function gcloud(s, args, opts) {
@@ -107,6 +109,20 @@ export async function preflight(s) {
 // aborted() is true (cleanup has started): no further region is tried.
 export async function deploy(s, onAttempt, aborted = () => false) {
   const regions = deployRegions(s);
+  // What the server runs: Ollama pulling the model, or, for a model it cannot pull (split into
+  // parts on Hugging Face), a script that builds it; sent base64-encoded as gcloud splits on commas.
+  let start = `ollama serve & sleep 5; until ollama pull ${s.model}; do sleep 10; done; wait`;
+  const built = builtModel(s.model);
+  if (built) {
+    let parts;
+    try {
+      parts = await hfFiles(s.model);
+    } catch (e) {
+      die(`Could not list ${s.model} on Hugging Face: ${e.message}. Nothing was started.`);
+    }
+    say(`${built.name}: ${parts.length} part(s) from Hugging Face, built on the server.`);
+    start = `echo ${Buffer.from(importScript(s, built, parts)).toString("base64")} | base64 -d | bash`;
+  }
   for (const region of regions) {
     if (aborted()) return null;
     say(`Starting the GPU server in ${region} (takes 1-2 minutes)...`);
@@ -121,7 +137,7 @@ export async function deploy(s, onAttempt, aborted = () => false) {
       "--no-allow-unauthenticated", "--labels=managed-by=runcoder",
       `--set-env-vars=OLLAMA_HOST=0.0.0.0:8080,OLLAMA_KEEP_ALIVE=-1,OLLAMA_CONTEXT_LENGTH=${s.context},OLLAMA_NUM_PARALLEL=1`,
       "--command=bash",
-      `--args=-c,ollama serve & sleep 5; until ollama pull ${s.model}; do sleep 10; done; wait`,
+      `--args=-c,${start}`,
     ]);
     if (r.code === 0) {
       say(`GPU server is up in ${region}.`);

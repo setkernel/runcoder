@@ -3,7 +3,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, existsSync, appendFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { sandbox, start, once, startGoogle, calls } from "./helpers.mjs";
+import { sandbox, start, once, startGoogle, calls, google, noService } from "./helpers.mjs";
 
 let server;
 before(async () => (server = await startGoogle()));
@@ -93,6 +93,7 @@ test("runcoder models lists them and marks the one set now", async () => {
   const r = await once(ctx, ["models"]);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /1\. qwen4 +37 GB {2}half GPU \(48 GB\)/);
+  assert.match(r.out, /7\. qwen4-abliterated +36 GB {2}half GPU/);
   assert.match(r.out, /6\. gpt-oss +65 GB {2}full GPU \(96 GB\)/);
   assert.match(r.out, /2\. qwen3\.8 .*<- set now/);
 });
@@ -143,4 +144,36 @@ test("runcoder model with a keyboard asks for a number", async () => {
   await r.done(30);
   assert.match(r.out(), /Saved: qwen3-coder:30b-a3b-q8_0/);
   assert.match(conf(ctx), /^RUNCODER_MODEL=qwen3-coder:30b-a3b-q8_0$/m);
+});
+
+// ---------------------------------------------------------------- a model built on the server from parts
+const abliterated = "hf.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF:UD-Q4_K_XL";
+const part = (n, sha, size) => ({ type: "file", path: `UD-Q4_K_XL/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-0000${n}-of-00002.gguf`, size, lfs: { oid: sha, size } });
+
+test("a split Hugging Face model: the server downloads the parts and builds it with Qwen4's tool-call parser", async () => {
+  const ctx = sandbox("s14");
+  google.hf["SC117/Qwen4-35B-A3B-abliterated-UD-GGUF/UD-Q4_K_XL"] = [part(1, "a".repeat(64), 24719106144), part(2, "b".repeat(64), 11520258240)];
+  const r = start(ctx, ["-n", ctx.work], { env: { RUNCODER_MODEL: abliterated, RUNCODER_GPUS: "0.5" } });
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  assert.ok(r.has("qwen4-abliterated: 2 part(s) from Hugging Face, built on the server."), r.out());
+  r.press("q");
+  await r.done();
+  assert.ok(noService(ctx));
+  const b64 = calls(ctx).match(/--args=-c,echo (\S+) \| base64 -d \| bash/)[1];
+  const script = Buffer.from(b64, "base64").toString();
+  assert.match(script, /apt-get install .*curl/);
+  assert.match(script, /resolve\/main\/UD-Q4_K_XL\/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00001-of-00002\.gguf' \| curl -fsS -X POST -T - http:\/\/127\.0\.0\.1:8080\/api\/blobs\/sha256:a{64}/);
+  assert.match(script, /api\/blobs\/sha256:b{64}/);
+  assert.match(script, /"files":\{"Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00001-of-00002\.gguf":"sha256:a{64}","Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00002-of-00002\.gguf":"sha256:b{64}"\}/);
+  assert.match(script, /"renderer":"qwen4","parser":"qwen4"/);
+  assert.match(script, /36\.2 GB/);
+});
+
+test("a split model whose parts Hugging Face does not list starts nothing", async () => {
+  const ctx = sandbox("s15");
+  delete google.hf["SC117/Qwen4-35B-A3B-abliterated-UD-GGUF/UD-Q4_K_XL"];
+  const r = await once(ctx, ["-n", ctx.work], { RUNCODER_MODEL: abliterated, RUNCODER_GPUS: "0.5" });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Could not list hf\.co\/SC117\/.* on Hugging Face: .*Nothing was started/);
+  assert.doesNotMatch(calls(ctx), /run deploy/);
 });
