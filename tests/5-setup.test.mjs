@@ -86,3 +86,61 @@ test("the config file is data, never run; the environment overrides it", async (
   const ctx2 = sandbox("s8");
   assert.match((await once(ctx2, ["status"], { RUNCODER_PROJECT: "from-env" })).out, /in from-env/);
 });
+
+// ---------------------------------------------------------------- choosing a model
+test("runcoder models lists them and marks the one set now", async () => {
+  const ctx = sandbox("s9");
+  const r = await once(ctx, ["models"]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /1\. qwen4 +37 GB {2}half GPU \(48 GB\)/);
+  assert.match(r.out, /6\. gpt-oss +65 GB {2}full GPU \(96 GB\)/);
+  assert.match(r.out, /2\. qwen3\.8 .*<- set now/);
+});
+
+test("runcoder model NAME or number saves model, image and GPU size, keeping other settings", async () => {
+  const ctx = sandbox("s10");
+  appendFileSync(ctx.conf, "RUNCODER_MAX_MINUTES=60\n");
+  let r = await once(ctx, ["model", "qwen4"]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Saved: qwen4:35b-a3b \(37 GB\) on a half GPU/);
+  assert.match(conf(ctx), /^RUNCODER_MODEL=qwen4:35b-a3b$/m);
+  assert.match(conf(ctx), /^RUNCODER_IMAGE=ollama\/ollama:0\.40\.21$/m);
+  assert.match(conf(ctx), /^RUNCODER_GPUS=0\.5$/m);
+  assert.match(conf(ctx), /^RUNCODER_MAX_MINUTES=60$/m);
+  assert.match(conf(ctx), /^RUNCODER_PROJECT=/m);
+  assert.match((await once(ctx, ["models"])).out, /1\. qwen4 .*<- set now/);
+  r = await once(ctx, ["model", "6"]);
+  assert.match(r.out, /Saved: gpt-oss:120b \(65 GB\) on a full GPU/);
+  assert.match(conf(ctx), /^RUNCODER_GPUS=1$/m);
+  assert.equal(conf(ctx).match(/^RUNCODER_MODEL=/gm).length, 1);
+});
+
+test("an unknown model or no name without a keyboard changes nothing", async () => {
+  const ctx = sandbox("s11");
+  const before = conf(ctx);
+  let r = await once(ctx, ["model", "llama9"]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /No model called llama9/);
+  r = await once(ctx, ["model"]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Name the model: runcoder model NAME/);
+  assert.equal(conf(ctx), before);
+});
+
+test("choosing a model points out settings that would get in its way", async () => {
+  const ctx = sandbox("s12");
+  appendFileSync(ctx.conf, "RUNCODER_CPU=20\nRUNCODER_MEMORY=80Gi\n");
+  const r = await once(ctx, ["model", "qwen4"], { RUNCODER_MODEL: "other:1b" });
+  assert.match(r.out, /RUNCODER_MODEL is set in your environment \(other:1b\) and wins/);
+  assert.match(r.out, /Half an RTX PRO 6000 needs 10, 12, 14 or 16 CPU.*Remove RUNCODER_CPU and RUNCODER_MEMORY/);
+});
+
+test("runcoder model with a keyboard asks for a number", async () => {
+  const ctx = sandbox("s13");
+  const r = start(ctx, ["model"]);
+  assert.ok(await r.waitFor("Number or name of the model to use", 30), r.out());
+  r.press("3\r");
+  await r.done(30);
+  assert.match(r.out(), /Saved: qwen3-coder:30b-a3b-q8_0/);
+  assert.match(conf(ctx), /^RUNCODER_MODEL=qwen3-coder:30b-a3b-q8_0$/m);
+});

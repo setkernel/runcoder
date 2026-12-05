@@ -52,7 +52,7 @@ export const configExists = () => existsSync(paths.configFile);
 export function writeConfigFile(values, file = paths.configFile) {
   const keep = Object.entries(readConfigFile(file)).filter(([k]) => !(k in values));
   const lines = [
-    `# runcoder settings, written by runcoder setup on ${new Date().toISOString().slice(0, 10)}. Any RUNCODER_* setting`,
+    `# runcoder settings, written by runcoder on ${new Date().toISOString().slice(0, 10)}. Any RUNCODER_* setting`,
     "# can go here; see the README for the list. Lines are KEY=value; nothing here is run as code.",
     ...Object.entries(values).map(([k, v]) => `${k}=${v}`),
     ...keep.map(([k, v]) => `${k}=${v}`),
