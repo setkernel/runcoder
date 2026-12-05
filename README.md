@@ -73,7 +73,10 @@ Something that bills by the second must never be left running. runcoder deletes 
 
 - you press q, press Ctrl+C, or close its window (on Windows, see the note under "Use" above);
 - Qwen Code has been closed for 15 minutes (`RUNCODER_QWEN_IDLE_MINUTES`);
-- the session reaches 150 minutes (`RUNCODER_MAX_MINUTES`);
+- the session reaches 150 minutes (`RUNCODER_MAX_MINUTES`). Ten minutes before, it notifies you;
+  press e in its window to add another 60 minutes (`RUNCODER_EXTEND_MINUTES`), as often as you
+  like. Without an e it stops as planned;
+- the monthly credit runs out during the session and you don't press y to go on (see [Cost](#cost));
 - the model is lost and does not come back after three tries;
 - anything goes wrong during start-up.
 
@@ -101,6 +104,13 @@ month, about 4 hours of coding once the download is counted. Google publishes no
 balances, so runcoder tracks the credit from the amount you give it and its own billed sessions;
 other spending on the same billing account uses the credit too. When the credit looks used up,
 runcoder asks before starting (and refuses without a keyboard unless `RUNCODER_ALLOW_PAID=1`).
+
+If the credit runs out during a session, runcoder pauses to ask, with a desktop notification,
+because from then on your card pays. Press y in its window to keep going (it shows the rate);
+any other key, or no answer within 5 minutes (`RUNCODER_CREDIT_ANSWER_MINUTES`), deletes
+everything. Those minutes of waiting are billed, about CA$0.38 at the full rate. Without a
+keyboard it shuts down, unless `RUNCODER_ALLOW_PAID=1`. A session you already said yes to at the
+start is not asked again.
 Set `RUNCODER_FREE_TIER=0` if other Cloud Run services on the billing account use the free tier.
 
 ## Choosing a model and GPU
@@ -184,12 +194,14 @@ the environment for one run (`RUNCODER_MAX_MINUTES=60 runcoder .`).
 | `RUNCODER_GPU` | `nvidia-rtx-pro-6000` | Cloud Run GPU type (`nvidia-l4` is the other) |
 | `RUNCODER_GPUS` | `1` | `0.5` for half an RTX PRO 6000 (48 GB) |
 | `RUNCODER_CPU`, `RUNCODER_MEMORY` | `20`, `80Gi` (`10`, `40Gi` with half a GPU) | Must suit the GPU (Cloud Run's rules) |
-| `RUNCODER_MAX_MINUTES` | `150` | Hard limit for one session |
+| `RUNCODER_MAX_MINUTES` | `150` | Time limit for one session |
+| `RUNCODER_EXTEND_MINUTES` | `60` | What e adds at the limit warning; `0` turns extending off |
 | `RUNCODER_QWEN_IDLE_MINUTES` | `15` | Shut down this long after Qwen Code closes |
 | `RUNCODER_PORT` | `11435` | Local end of the tunnel |
 | `RUNCODER_OPEN` | `auto` | `none` prints the Qwen Code command instead of opening a window |
 | `RUNCODER_FREE_TIER` | `1` | `0` if the Cloud Run free tier is used elsewhere |
 | `RUNCODER_ALLOW_PAID` | `0` | `1` lets a run without a keyboard go past the credit |
+| `RUNCODER_CREDIT_ANSWER_MINUTES` | `5` | Time to answer when the credit runs out mid-session |
 | `RUNCODER_SERVICE` | `runcoder` | Cloud Run service name |
 | `RUNCODER_IMAGE` | `ollama/ollama:0.40.19` | Server image |
 
