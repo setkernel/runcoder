@@ -156,7 +156,9 @@ async function session(s, workdir, tunnel, region) {
   let lastReport = 0;
   let creditWarned = cost.creditUsedUp(c, liveSeconds());
   say("Press q here when you are done (or Ctrl+C, or close this window): everything is shut down and deleted.");
-  say(`Press r to reopen Qwen Code where you left off. It stops by itself after ${s.maxMinutes} minutes.`);
+  let limit = s.maxMinutes; // e at the warning moves it later
+  const canExtend = s.extendMinutes > 0 && isInteractive();
+  say(`Press r to reopen Qwen Code where you left off. It stops by itself after ${s.maxMinutes} minutes${canExtend ? " (you can extend it near the end)" : ""}.`);
   for (;;) {
     const k = isInteractive() ? await key(s.tick) : (await sleep(s.tick), ""); // q is quitOnQ's, from cmdUp
     if (state.cleaning) return; // q or Ctrl+C: cleanup ends the run; don't reopen the tunnel it closed
@@ -164,6 +166,11 @@ async function session(s, workdir, tunnel, region) {
       await openQwen(s, workdir, "--continue");
       qwenSeen = false;
       qwenGoneAt = 0;
+    }
+    if (/^[eE]$/.test(k) && canExtend && warned) {
+      limit += s.extendMinutes;
+      warned = false;
+      say(`Extended by ${s.extendMinutes} minutes: now stops by itself after ${limit} minutes. You will be asked again near the end.`);
     }
     await keepAlive(s, tunnel, region);
     const minutes = Math.floor((Date.now() - started) / (60e3 * s.timeScale));
@@ -189,13 +196,15 @@ async function session(s, workdir, tunnel, region) {
       creditWarned = true;
       if (!(await creditGoOn(s, c))) return;
     }
-    if (minutes >= s.maxMinutes - 10 && !warned) {
+    if (minutes >= limit - 10 && !warned) {
       warned = true;
-      say(`Stopping by itself in 10 minutes (limit ${s.maxMinutes} minutes; set RUNCODER_MAX_MINUTES to change).`);
-      notify("runcoder stops in 10 minutes");
+      const left = Math.max(0, limit - minutes);
+      const extend = canExtend ? ` Press e to add another ${s.extendMinutes} minutes.` : "";
+      say(`Stopping by itself in ${left} minute${left === 1 ? "" : "s"} (limit ${limit} minutes).${extend}`);
+      notify(canExtend ? `runcoder stops in ${left} minutes: press e in its window to add ${s.extendMinutes}` : `runcoder stops in ${left} minutes`);
     }
-    if (minutes >= s.maxMinutes) {
-      say(`Reached the ${s.maxMinutes}-minute limit; shutting down.`);
+    if (minutes >= limit) {
+      say(`Reached the ${limit}-minute limit; shutting down.`);
       return;
     }
   }

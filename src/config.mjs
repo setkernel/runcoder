@@ -83,6 +83,7 @@ export function loadSettings() {
     image: get("IMAGE", "ollama/ollama:0.40.19"),
     port: num("PORT", 11435), // local end of the private tunnel
     maxMinutes: num("MAX_MINUTES", 150), // hard stop for one session
+    extendMinutes: num("EXTEND_MINUTES", 60), // e at the 10-minute warning adds this much; 0 = off
     qwenIdleMinutes: num("QWEN_IDLE_MINUTES", 15), // shut down this long after Qwen Code closes
     pullTimeoutMinutes: num("PULL_TIMEOUT_MINUTES", 45),
     open: get("OPEN", "auto"), // auto | none (print the command instead)
