@@ -90,6 +90,7 @@ export function loadSettings() {
     currency: get("CURRENCY", "USD"), // the billing account's currency (setup detects it)
     freeTier: get("FREE_TIER", "1") !== "0", // off if other Cloud Run use on the account takes it
     allowPaid: get("ALLOW_PAID", "0") === "1", // lets a run without a keyboard go past the credit
+    creditAnswerMinutes: num("CREDIT_ANSWER_MINUTES", 5), // time to answer when the credit runs out mid-session
     // For tests: shorter waits, where Google's APIs are, and keys typed through a pipe count as a keyboard.
     timeScale: num("TIME_SCALE", 1), // multiplies the retry gaps and the length of a minute for the timers
     monitoringApi: get("MONITORING_API", "https://monitoring.googleapis.com"),
