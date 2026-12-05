@@ -77,8 +77,9 @@ export function loadSettings() {
     model: get("MODEL", "qwen3.8:27b-q8_0"), // any Ollama model that fits the GPU
     context: num("CONTEXT", 131072), // tokens
     gpu: get("GPU", "nvidia-rtx-pro-6000"), // Cloud Run GPU type: nvidia-rtx-pro-6000 or nvidia-l4
-    cpu: num("CPU", 20), // vCPU; Cloud Run ties the memory range to it
-    memory: get("MEMORY", "80Gi"),
+    gpus: num("GPUS", 1), // 1, or 0.5 for half an RTX PRO 6000 (48 GB, Cloud Run preview)
+    cpu: num("CPU", get("GPUS", "1") === "0.5" ? 10 : 20), // vCPU; Cloud Run ties the memory range to it
+    memory: get("MEMORY", get("GPUS", "1") === "0.5" ? "40Gi" : "80Gi"),
     image: get("IMAGE", "ollama/ollama:0.40.19"),
     port: num("PORT", 11435), // local end of the private tunnel
     maxMinutes: num("MAX_MINUTES", 150), // hard stop for one session
@@ -91,6 +92,7 @@ export function loadSettings() {
     currency: get("CURRENCY", "USD"), // the billing account's currency (setup detects it)
     freeTier: get("FREE_TIER", "1") !== "0", // off if other Cloud Run use on the account takes it
     allowPaid: get("ALLOW_PAID", "0") === "1", // lets a run without a keyboard go past the credit
+    creditAnswerMinutes: num("CREDIT_ANSWER_MINUTES", 5), // time to answer when the credit runs out mid-session
     // For tests: shorter waits, where Google's APIs are, and keys typed through a pipe count as a keyboard.
     timeScale: num("TIME_SCALE", 1), // multiplies the retry gaps and the length of a minute for the timers
     monitoringApi: get("MONITORING_API", "https://monitoring.googleapis.com"),
@@ -99,4 +101,50 @@ export function loadSettings() {
   };
   s.baseUrl = `http://localhost:${s.port}`;
   return s;
+}
+
+// ---------------------------------------------------------------- the server's size
+// Memory in GiB from a Cloud Run value such as 80Gi, 512Mi or 40G.
+export function parseMemory(m) {
+  const n = parseFloat(m);
+  if (/Mi$/.test(m)) return n / 1024;
+  if (/G$/.test(m)) return (n * 1e9) / 2 ** 30;
+  return n; // Gi
+}
+
+// Why Cloud Run would refuse this GPU, CPU and memory, or "" if it accepts them (Google's
+// documented limits, checked before anything is deployed).
+// Half an RTX PRO 6000 is a Cloud Run preview, offered only here for now (Google's deploy error
+// lists the regions); a full GPU may run in any region.
+export const HALF_GPU_REGIONS = ["us-central1"];
+export const deployRegions = (s) => (s.gpus === 0.5 ? s.regions.filter((r) => HALF_GPU_REGIONS.includes(r)) : s.regions);
+
+export function shapeProblem(s) {
+  const gib = parseMemory(s.memory);
+  const size = `RUNCODER_GPUS=${s.gpus}, RUNCODER_CPU=${s.cpu}, RUNCODER_MEMORY=${s.memory}`;
+  if (s.gpus !== 1 && s.gpus !== 0.5) return `RUNCODER_GPUS must be 1 or 0.5, not ${s.gpus}.`;
+  if (s.gpu === "nvidia-l4") {
+    if (s.gpus !== 1) return "Half a GPU exists only for nvidia-rtx-pro-6000, not the L4.";
+    if (s.cpu < 4 || gib < 16) return `The L4 needs at least 4 CPU and 16Gi of memory (${size}).`;
+  } else if (s.gpu === "nvidia-rtx-pro-6000") {
+    if (s.gpus === 1 && (s.cpu < 20 || gib < 80)) return `A full RTX PRO 6000 needs at least 20 CPU and 80Gi of memory (${size}).`;
+    if (s.gpus === 0.5 && (![10, 12, 14, 16].includes(s.cpu) || gib < 40 || gib > 4 * s.cpu)) {
+      return `Half an RTX PRO 6000 needs 10, 12, 14 or 16 CPU and 40Gi to 4Gi per CPU of memory (${size}).`;
+    }
+    if (s.gpus === 0.5 && !deployRegions(s).length) {
+      return `Half an RTX PRO 6000 runs only in ${HALF_GPU_REGIONS.join(" ")} for now, not in RUNCODER_REGIONS=${s.regions.join(" ")}.`;
+    }
+  }
+  return "";
+}
+
+// The size goes into the Cloud Run revision name (for example runcoder-g50c10m40-mq3x2k9), so
+// each billed session is priced at the size it ran: Cloud Monitoring reports time per revision.
+export const revisionSuffix = (s, now = Date.now()) =>
+  `g${Math.round(s.gpus * 100)}c${Math.round(s.cpu)}m${Math.round(parseMemory(s.memory))}-${now.toString(36)}`;
+export function revisionShape(name, s) {
+  const m = /-g(\d+)c(\d+)m(\d+)-[a-z0-9]+$/.exec(name || "");
+  if (m) return { gpus: Number(m[1]) / 100, cpu: Number(m[2]), gib: Number(m[3]) };
+  // A revision from before sizes were recorded: those always ran a full GPU.
+  return s.gpus === 1 ? { gpus: 1, cpu: s.cpu, gib: parseMemory(s.memory) } : { gpus: 1, cpu: 20, gib: 80 };
 }

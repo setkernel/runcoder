@@ -2,7 +2,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync, linkSync, rmSync, statSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { paths, configExists } from "./config.mjs";
+import { paths, configExists, shapeProblem } from "./config.mjs";
 import { serviceRegions, deleteEverything, activeInstances, preflight, deploy } from "./cloud.mjs";
 import * as cost from "./cost.mjs";
 import { Tunnel, httpCode, modelReady, freePort, waitForTunnel, waitForModel, warmModel, keepAwake } from "./tunnel.mjs";
@@ -118,6 +118,35 @@ async function keepAlive(s, tunnel, region) {
   }
 }
 
+// The credit ran out during the session: from here on the user's card pays. Ask first; only a y
+// keeps going. No answer in time, or no keyboard to ask on, shuts down (unless RUNCODER_ALLOW_PAID=1).
+async function creditGoOn(s, c) {
+  warn(cost.creditLine(c, liveSeconds()));
+  const rate = cost.rateLine(c, liveSeconds());
+  if (s.allowPaid) {
+    say(`RUNCODER_ALLOW_PAID=1: carrying on, charged to your card at ${rate}.`);
+    notify("monthly credit used up, now charging your card");
+    return true;
+  }
+  if (!isInteractive()) {
+    say("The monthly credit is used up and there is no keyboard to ask on; shutting down so nothing more is charged.");
+    notify("monthly credit used up: shutting down");
+    return false;
+  }
+  const wait = s.creditAnswerMinutes;
+  notify(`monthly credit used up: press y in the runcoder window within ${wait} minutes to keep going, or it shuts down`);
+  say(`The monthly credit is used up. From now on this session is charged to your card at ${rate}.`);
+  say(`Press y to keep going, anything else to shut down. Shutting down by itself in ${wait} minutes.`);
+  const k = await key(wait * 60 * s.timeScale);
+  if (state.cleaning) return false; // q or Ctrl+C while asking: cleanup is already running
+  if (/^[yY]$/.test(k)) {
+    say("Going on; this session is now charged to your card. Press q here to stop at any time.");
+    return true;
+  }
+  say(k ? "Shutting down." : `No answer in ${wait} minutes; shutting down.`);
+  return false;
+}
+
 async function session(s, workdir, tunnel, region) {
   const c = state.c;
   const started = Date.now();
@@ -165,8 +194,7 @@ async function session(s, workdir, tunnel, region) {
     }
     if (!creditWarned && cost.creditUsedUp(c, liveSeconds())) {
       creditWarned = true;
-      warn(cost.creditLine(c, liveSeconds()));
-      notify("monthly credit used up, now charging your card");
+      if (!(await creditGoOn(s, c))) return;
     }
     if (minutes >= limit - 10 && !warned) {
       warned = true;
@@ -221,10 +249,12 @@ export async function cmdUp(s, argv, quit) {
     die(`Folder not found: ${dir}`);
   }
   if (!configExists() && !s.project) die("runcoder is not set up yet. Run: runcoder setup");
+  const problem = shapeProblem(s);
+  if (problem) die(`${problem} Nothing was started.`);
   state.s = s;
   startKeyboard(s.interactive);
   await lock();
-  say(`runcoder: ${s.model} on a Cloud Run GPU (${s.gpu}), for Qwen Code in ${workdir}. Log: ${logFile}`);
+  say(`runcoder: ${s.model} on ${s.gpus === 0.5 ? "half a" : "a"} Cloud Run GPU (${s.gpu}), for Qwen Code in ${workdir}. Log: ${logFile}`);
   await preflight(s);
   state.c = await cost.loadCost(s);
   const c = state.c;
@@ -303,7 +333,7 @@ export async function cmdCredit(s) {
   if (!c.sessions.length) say("  none yet");
   for (const r of c.sessions) {
     const when = r.start.toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
-    console.log(`  ${when}  ${r.region.padEnd(12)} ${r.minutes.toFixed(1).padStart(6)} min  ${cost.money(c, r.cost)}`);
+    console.log(`  ${when}  ${r.region.padEnd(12)} ${r.minutes.toFixed(1).padStart(6)} min  ${cost.money(c, r.cost)}${r.gpus === 0.5 ? "  (half GPU)" : ""}`);
   }
   if (cost.costKnown(c)) {
     say(`Total ${cost.money(c, cost.monthUsed(c))}: GPU time plus CPU and memory beyond Cloud Run's free tier (${cost.money(c, c.freeLeft)} of it left this month).`);

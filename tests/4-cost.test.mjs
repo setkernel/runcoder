@@ -3,7 +3,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { sandbox, start, once, startGoogle, noService, calls, google } from "./helpers.mjs";
+import { sandbox, start, once, startGoogle, noService, calls, google, sleep } from "./helpers.mjs";
 
 let server;
 before(async () => (server = await startGoogle()));
@@ -86,4 +86,128 @@ test("the L4 GPU is priced from its own price list entry", async () => {
   const ctx = sandbox("t28", { billed: hour });
   const r = await once(ctx, ["credit"], { RUNCODER_GPU: "nvidia-l4", RUNCODER_CPU: "8", RUNCODER_MEMORY: "32Gi" });
   assert.match(r.out, /60\.0 min {2}CA\$0\.96/);
+});
+
+// ---------------------------------------------------------------- half a GPU (RUNCODER_GPUS=0.5)
+const half = { RUNCODER_GPUS: "0.5" };
+
+test("half a GPU: half the GPU price, 10 CPU and 40Gi, and the size recorded in the revision", async () => {
+  const ctx = sandbox("t30");
+  const r = start(ctx, ["-n", ctx.work], { env: half });
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  assert.ok(r.has("on half a Cloud Run GPU (nvidia-rtx-pro-6000)"), r.out());
+  assert.ok(r.has("It bills CA$0.94 per hour while Cloud Run's free CPU and memory last (about 334 more minutes), then CA$2.27"), r.out());
+  assert.ok(r.has("about 573 more GPU minutes"), r.out());
+  r.press("q");
+  await r.done();
+  assert.ok(noService(ctx));
+  assert.match(calls(ctx), /gcloud \S+ --quiet beta run deploy .*--cpu=10 --memory=40Gi --gpu=0\.5 --gpu-type=nvidia-rtx-pro-6000 .*--revision-suffix=g50c10m40-[a-z0-9]+ /);
+});
+
+test("half a GPU deploys only where Cloud Run offers it", async () => {
+  const ctx = sandbox("t34", { touch: ["deployfail-us-central1"] });
+  const r = await once(ctx, ["-n", ctx.work], half);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Could not start the GPU server in any of: us-central1\./);
+  assert.doesNotMatch(calls(ctx), /run deploy \S+ --region=europe-west4/);
+  assert.ok(noService(ctx));
+});
+
+test("a full GPU records its size too", async () => {
+  const ctx = sandbox("t31");
+  const r = start(ctx);
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  r.press("q");
+  await r.done();
+  assert.doesNotMatch(calls(ctx), /beta run deploy/);
+  assert.match(calls(ctx), /run deploy .*--cpu=20 --memory=80Gi --gpu=1 --gpu-type=nvidia-rtx-pro-6000 .*--revision-suffix=g100c20m80-[a-z0-9]+ /);
+});
+
+test("each session is priced at the size it ran; older revisions as a full GPU", async () => {
+  const ctx = sandbox("t32", {
+    billed: [
+      ["us-central1", "runcoder-00001-aaa", 3600],
+      ["us-central1", "runcoder-g50c10m40-mq3x2k9", 3600],
+    ],
+  });
+  const c = (await once(ctx, ["credit"], half)).out;
+  assert.match(c, /us-central1\s+60\.0 min {2}CA\$1\.87\n/);
+  assert.match(c, /us-central1\s+60\.0 min {2}CA\$0\.94 {2}\(half GPU\)/);
+  assert.match(c, /Total CA\$2\.81: /);
+});
+
+test("a size Cloud Run would refuse stops before anything starts; down still works", async () => {
+  const ctx = sandbox("t33");
+  for (const [env, says] of [
+    [{ RUNCODER_GPUS: "0.5", RUNCODER_GPU: "nvidia-l4" }, /Half a GPU exists only for nvidia-rtx-pro-6000/],
+    [{ RUNCODER_GPUS: "0.5", RUNCODER_CPU: "20" }, /Half an RTX PRO 6000 needs 10, 12, 14 or 16 CPU/],
+    [{ RUNCODER_GPUS: "0.5", RUNCODER_MEMORY: "80Gi" }, /40Gi to 4Gi per CPU/],
+    [{ RUNCODER_GPUS: "0.5", RUNCODER_REGIONS: "europe-west4" }, /Half an RTX PRO 6000 runs only in us-central1 for now/],
+    [{ RUNCODER_GPUS: "2" }, /RUNCODER_GPUS must be 1 or 0\.5, not 2/],
+    [{ RUNCODER_CPU: "8" }, /A full RTX PRO 6000 needs at least 20 CPU and 80Gi/],
+  ]) {
+    const r = await once(ctx, ["-n", ctx.work], env);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, says);
+    assert.match(r.out, /Nothing was started/);
+  }
+  assert.doesNotMatch(calls(ctx), /run deploy/);
+  assert.equal((await once(ctx, ["down"], { RUNCODER_GPUS: "2" })).code, 0);
+});
+
+// ---------------------------------------------------------------- the credit runs out mid-session
+// 10000 billed seconds with no free tier cost CA$12.61; a credit of CA$12.64 leaves 3 cents, which
+// a fake session uses up about 20 seconds after its server starts.
+const nearlyUsed = [["us-central1", "runcoder-00001-ccc", 10000]];
+const tight = { RUNCODER_FREE_TIER: "0", RUNCODER_MONTHLY_CREDIT: "12.64", RUNCODER_CREDIT_ANSWER_MINUTES: "0.5" };
+const asked = "Press y to keep going, anything else to shut down.";
+
+test("credit runs out mid-session: asks, and anything but y deletes everything", async () => {
+  const ctx = sandbox("t40", { billed: nearlyUsed });
+  const r = start(ctx, ["-n", ctx.work], { env: tight });
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  assert.ok(!r.has(asked), r.out()); // not asked before the credit is actually gone
+  assert.ok(await r.waitFor(asked, 90), r.out());
+  assert.ok(r.has("From now on this session is charged to your card at CA$4.54 per hour."), r.out());
+  r.press("n");
+  assert.equal(await r.done(60), 0, r.out());
+  assert.ok(r.has("Done: runcoder is deleted"), r.out());
+  assert.ok(noService(ctx));
+});
+
+test("credit runs out mid-session: y keeps going until q", async () => {
+  const ctx = sandbox("t41", { billed: nearlyUsed });
+  const r = start(ctx, ["-n", ctx.work], { env: tight });
+  assert.ok(await r.waitFor(asked, 120), r.out());
+  r.press("y");
+  assert.ok(await r.waitFor("Going on; this session is now charged to your card.", 10), r.out());
+  await sleep(4);
+  assert.ok(!r.has("shutting down"), r.out());
+  assert.equal(r.child.exitCode, null);
+  r.press("q");
+  await r.done(60);
+  assert.ok(noService(ctx));
+});
+
+test("credit runs out mid-session: no answer shuts down by itself", async () => {
+  const ctx = sandbox("t42", { billed: nearlyUsed });
+  const r = start(ctx, ["-n", ctx.work], { env: tight });
+  assert.ok(await r.waitFor(asked, 120), r.out());
+  assert.ok(await r.waitFor("No answer in 0.5 minutes; shutting down.", 30), r.out());
+  await r.done(60);
+  assert.ok(noService(ctx));
+});
+
+test("credit runs out without a keyboard: shuts down unless RUNCODER_ALLOW_PAID=1", async () => {
+  let ctx = sandbox("t43", { billed: nearlyUsed });
+  const r = await once(ctx, ["-n", ctx.work], tight);
+  assert.match(r.out, /no keyboard to ask on; shutting down so nothing more is charged/);
+  assert.ok(noService(ctx));
+
+  ctx = sandbox("t44", { billed: nearlyUsed });
+  const p = start(ctx, ["-n", ctx.work], { env: { ...tight, RUNCODER_ALLOW_PAID: "1", RUNCODER_MAX_MINUTES: "3" }, keyboard: false });
+  assert.ok(await p.waitFor("RUNCODER_ALLOW_PAID=1: carrying on, charged to your card", 120), p.out());
+  await p.done(120); // the 3-minute limit (36 seconds at test speed) ends it
+  assert.ok(p.has("minute limit; shutting down"), p.out());
+  assert.ok(noService(ctx));
 });

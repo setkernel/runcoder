@@ -75,6 +75,7 @@ Something that bills by the second must never be left running. runcoder deletes 
 - the session reaches 150 minutes (`RUNCODER_MAX_MINUTES`). Ten minutes before, it notifies you;
   press e in its window to add another 60 minutes (`RUNCODER_EXTEND_MINUTES`), as often as you
   like. Without an e it stops as planned;
+- the monthly credit runs out during the session and you don't press y to go on (see [Cost](#cost));
 - the model is lost and does not come back after three tries;
 - anything goes wrong during start-up.
 
@@ -102,10 +103,54 @@ month, about 4 hours of coding once the download is counted. Google publishes no
 balances, so runcoder tracks the credit from the amount you give it and its own billed sessions;
 other spending on the same billing account uses the credit too. When the credit looks used up,
 runcoder asks before starting (and refuses without a keyboard unless `RUNCODER_ALLOW_PAID=1`).
+
+If the credit runs out during a session, runcoder pauses to ask, with a desktop notification,
+because from then on your card pays. Press y in its window to keep going (it shows the rate);
+any other key, or no answer within 5 minutes (`RUNCODER_CREDIT_ANSWER_MINUTES`), deletes
+everything. Those minutes of waiting are billed, about CA$0.38 at the full rate. Without a
+keyboard it shuts down, unless `RUNCODER_ALLOW_PAID=1`. A session you already said yes to at the
+start is not asked again.
 Set `RUNCODER_FREE_TIER=0` if other Cloud Run services on the billing account use the free tier.
 
-For a smaller, slower and cheaper server: `RUNCODER_GPU=nvidia-l4 RUNCODER_CPU=8
-RUNCODER_MEMORY=32Gi RUNCODER_MODEL=<a model that fits 24 GB>`.
+## Choosing a model and GPU
+
+Cloud Run gives each server one GPU of one of these sizes, nothing bigger:
+
+| GPU | Memory | Settings | GPU price, December 2026 (CAD, us-central1) |
+| --- | --- | --- | --- |
+| NVIDIA RTX PRO 6000 (default) | 96 GB | `RUNCODER_GPUS=1`, 20 CPU, 80Gi | CA$1.87 an hour |
+| Half an RTX PRO 6000 (Cloud Run preview; us-central1 only) | 48 GB | `RUNCODER_GPUS=0.5`, 10 CPU, 40Gi | about CA$0.94 an hour (see below) |
+| NVIDIA L4 | 24 GB | `RUNCODER_GPU=nvidia-l4`, `RUNCODER_CPU=8`, `RUNCODER_MEMORY=32Gi` | CA$0.96 an hour |
+
+CPU and memory are billed on top, after Cloud Run's free tier (see [Cost](#cost)). runcoder checks
+the GPU, CPU and memory against Cloud Run's limits before it starts anything.
+
+Combinations that fit:
+
+| Model (`RUNCODER_MODEL`) | Size | GPU | Notes |
+| --- | --- | --- | --- |
+| `qwen3.8:27b-q8_0` (default) | 30 GB | full or half | Run on a real full GPU with the script runcoder grew from (about 48 tokens a second) |
+| `qwen4:35b-a3b` | 37 GB | full or half | Newer (December 2026), stronger on Qwen's coding benchmarks; needs `RUNCODER_IMAGE=ollama/ollama:0.40.21` or later. Not yet run on a real GPU with runcoder |
+| `qwen3.8:27b-q4_K_M` | 18 GB | L4 | Smaller and less exact |
+
+For example, Qwen4 on half a GPU, in the config file:
+
+```
+RUNCODER_MODEL=qwen4:35b-a3b
+RUNCODER_IMAGE=ollama/ollama:0.40.21
+RUNCODER_GPUS=0.5
+```
+
+**Half a GPU is a Cloud Run preview.** Google offers it only in `us-central1` for now, so runcoder
+tries no other region with it, and deploys it with `gcloud beta run deploy` (Cloud Run accepts it only
+on a service marked as beta). If `gcloud beta` is missing, install it with
+`gcloud components install beta`.
+
+**Half-GPU pricing is an assumption.** Google lists no separate price for half a GPU and counts its
+quota in thousandths of a GPU, so runcoder prices it at half the full GPU's price. Compare
+`runcoder credit` (it marks those sessions "half GPU") with Billing > Reports in the Cloud console
+after your first half-GPU session. Each session is priced at the size it ran: runcoder writes the
+size into the Cloud Run revision name.
 
 ## Privacy
 
@@ -130,7 +175,8 @@ the environment for one run (`RUNCODER_MAX_MINUTES=60 runcoder .`).
 | `RUNCODER_MODEL` | `qwen3.8:27b-q8_0` | Any [Ollama](https://ollama.com/library) model that fits the GPU |
 | `RUNCODER_CONTEXT` | `131072` | Context window, in tokens |
 | `RUNCODER_GPU` | `nvidia-rtx-pro-6000` | Cloud Run GPU type (`nvidia-l4` is the other) |
-| `RUNCODER_CPU`, `RUNCODER_MEMORY` | `20`, `80Gi` | Must suit the GPU (Cloud Run's rules) |
+| `RUNCODER_GPUS` | `1` | `0.5` for half an RTX PRO 6000 (48 GB) |
+| `RUNCODER_CPU`, `RUNCODER_MEMORY` | `20`, `80Gi` (`10`, `40Gi` with half a GPU) | Must suit the GPU (Cloud Run's rules) |
 | `RUNCODER_MAX_MINUTES` | `150` | Time limit for one session |
 | `RUNCODER_EXTEND_MINUTES` | `60` | What e adds at the limit warning; `0` turns extending off |
 | `RUNCODER_QWEN_IDLE_MINUTES` | `15` | Shut down this long after Qwen Code closes |
@@ -138,6 +184,7 @@ the environment for one run (`RUNCODER_MAX_MINUTES=60 runcoder .`).
 | `RUNCODER_OPEN` | `auto` | `none` prints the Qwen Code command instead of opening a window |
 | `RUNCODER_FREE_TIER` | `1` | `0` if the Cloud Run free tier is used elsewhere |
 | `RUNCODER_ALLOW_PAID` | `0` | `1` lets a run without a keyboard go past the credit |
+| `RUNCODER_CREDIT_ANSWER_MINUTES` | `5` | Time to answer when the credit runs out mid-session |
 | `RUNCODER_SERVICE` | `runcoder` | Cloud Run service name |
 | `RUNCODER_IMAGE` | `ollama/ollama:0.40.19` | Server image |
 
