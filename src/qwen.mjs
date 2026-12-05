@@ -31,6 +31,7 @@ export function writeQwenSettings(s) {
     model: { name: s.model },
     privacy: { usageStatisticsEnabled: false },
     telemetry: { enabled: false },
+    general: { enableAutoUpdate: false }, // no update check against the npm registry
   };
   writeFileSync(join(paths.qwenHome, "settings.json"), JSON.stringify(settings, null, 2));
 }

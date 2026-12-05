@@ -176,7 +176,14 @@ signs each request with your gcloud login) to the model on your own Cloud Run se
 service refuses requests without your login (`--no-allow-unauthenticated`). Cloud Run's request
 log records each request's time, path and size, not its contents. Nothing goes to setkernel or
 any other third party, and the server, the downloaded model and its memory are deleted at the end
-of each session. Qwen Code's own usage statistics are off.
+of each session. Qwen Code's own usage statistics, telemetry and update check are off.
+
+What Google still records, in your own project: Cloud Run's request log (each request's time,
+path and size; kept 30 days), the model server's warnings and errors (its other output, such as
+prompt sizes and timings, is dropped), and the admin record of each deploy (which model ran, on
+which GPU). Google runs the hardware, so your prompts pass through its machines' memory during a
+session; Google Cloud's terms say it does not use customer data. Only a model on your own computer
+is fully private.
 
 ## Settings
 

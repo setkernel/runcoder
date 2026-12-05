@@ -2,7 +2,7 @@
 // the signing in (`gcloud auth login`); runcoder keeps no credentials of its own.
 
 import { run, sleep } from "./proc.mjs";
-import { deployRegions, revisionSuffix } from "./config.mjs";
+import { deployRegions, revisionSuffix, SERVE } from "./config.mjs";
 import { builtModel } from "./models.mjs";
 import { hfFiles, importScript } from "./hf.mjs";
 import { say, warn, die, log } from "./ui.mjs";
@@ -111,7 +111,7 @@ export async function deploy(s, onAttempt, aborted = () => false) {
   const regions = deployRegions(s);
   // What the server runs: Ollama pulling the model, or, for a model it cannot pull (split into
   // parts on Hugging Face), a script that builds it; sent base64-encoded as gcloud splits on commas.
-  let start = `ollama serve & sleep 5; until ollama pull ${s.model}; do sleep 10; done; wait`;
+  let start = `${SERVE} sleep 5; until ollama pull ${s.model}; do sleep 10; done; wait`;
   const built = builtModel(s.model);
   if (built) {
     let parts;

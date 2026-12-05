@@ -7,6 +7,7 @@
 // parser Ollama needs for them); any other hf.co model goes to `ollama pull` as before.
 
 import { posix } from "node:path";
+import { SERVE } from "./config.mjs";
 
 const HF = () => process.env.RUNCODER_HF_API || "https://huggingface.co";
 
@@ -51,7 +52,7 @@ export function importScript(s, entry, parts) {
   };
   const q = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
   const lines = [
-    "ollama serve & sleep 5",
+    `${SERVE} sleep 5`,
     "say() { echo \"runcoder-import: $*\"; }",
     "until command -v curl >/dev/null; do apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null || sleep 10; done",
     `( while sleep 20; do du -sb /root/.ollama/models/blobs 2>/dev/null | awk '{ printf "runcoder-import: %.1f GB/ ${(total / 1e9).toFixed(1)} GB\\n", $1 / 1e9 }'; done ) & TICK=$!`,

@@ -31,6 +31,11 @@ test("the window runs the installed Qwen Code", async () => {
   w.stdout.on("data", (d) => (text += d));
   await new Promise((res) => w.on("exit", res));
   assert.match(text, /^0\.28\.7/m);
+  // nothing leaves this computer except the model's own traffic
+  const settings = JSON.parse(readFileSync(join(ctx.data, "qwen-home", "settings.json"), "utf8"));
+  assert.deepEqual([settings.privacy.usageStatisticsEnabled, settings.telemetry.enabled, settings.general.enableAutoUpdate], [false, false, false]);
+  // the model server's own output stays out of Cloud Logging except warnings and errors
+  assert.match(calls(ctx), /--args=-c,ollama serve 2>&1 \| grep --line-buffered -iE 'level=\(warn\|error\)\|panic\|out of memory\|cuda error\|failed' & sleep 5; until ollama pull /);
   r.press("q");
   await r.done();
 });

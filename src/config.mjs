@@ -114,6 +114,10 @@ export function parseMemory(m) {
 
 // Why Cloud Run would refuse this GPU, CPU and memory, or "" if it accepts them (Google's
 // documented limits, checked before anything is deployed).
+// How the server starts Ollama. Its output goes to the project's Cloud Logging (kept 30 days), so
+// only warnings and errors pass: no prompt sizes, timings or chat template from the model server.
+export const SERVE = "ollama serve 2>&1 | grep --line-buffered -iE 'level=(warn|error)|panic|out of memory|cuda error|failed' &";
+
 // Half an RTX PRO 6000 is a Cloud Run preview, offered only here for now (Google's deploy error
 // lists the regions); a full GPU may run in any region.
 export const HALF_GPU_REGIONS = ["us-central1"];

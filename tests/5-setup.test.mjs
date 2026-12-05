@@ -162,6 +162,7 @@ test("a split Hugging Face model: the server downloads the parts and builds it w
   const b64 = calls(ctx).match(/--args=-c,echo (\S+) \| base64 -d \| bash/)[1];
   const script = Buffer.from(b64, "base64").toString();
   assert.match(script, /apt-get install .*curl/);
+  assert.match(script, /^ollama serve 2>&1 \| grep --line-buffered -iE .* & sleep 5\n/);
   assert.match(script, /resolve\/main\/UD-Q4_K_XL\/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00001-of-00002\.gguf' \| curl -fsS -X POST -T - http:\/\/127\.0\.0\.1:8080\/api\/blobs\/sha256:a{64}/);
   assert.match(script, /api\/blobs\/sha256:b{64}/);
   assert.match(script, /"files":\{"Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00001-of-00002\.gguf":"sha256:a{64}","Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00002-of-00002\.gguf":"sha256:b{64}"\}/);
