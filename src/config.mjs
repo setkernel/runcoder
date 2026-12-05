@@ -83,6 +83,7 @@ export function loadSettings() {
     image: get("IMAGE", "ollama/ollama:0.40.19"),
     port: num("PORT", 11435), // local end of the private tunnel
     maxMinutes: num("MAX_MINUTES", 150), // hard stop for one session
+    extendMinutes: num("EXTEND_MINUTES", 60), // e at the 10-minute warning adds this much; 0 = off
     qwenIdleMinutes: num("QWEN_IDLE_MINUTES", 15), // shut down this long after Qwen Code closes
     pullTimeoutMinutes: num("PULL_TIMEOUT_MINUTES", 45),
     open: get("OPEN", "auto"), // auto | none (print the command instead)
@@ -91,6 +92,7 @@ export function loadSettings() {
     currency: get("CURRENCY", "USD"), // the billing account's currency (setup detects it)
     freeTier: get("FREE_TIER", "1") !== "0", // off if other Cloud Run use on the account takes it
     allowPaid: get("ALLOW_PAID", "0") === "1", // lets a run without a keyboard go past the credit
+    creditAnswerMinutes: num("CREDIT_ANSWER_MINUTES", 5), // time to answer when the credit runs out mid-session
     // For tests: shorter waits, where Google's APIs are, and keys typed through a pipe count as a keyboard.
     timeScale: num("TIME_SCALE", 1), // multiplies the retry gaps and the length of a minute for the timers
     monitoringApi: get("MONITORING_API", "https://monitoring.googleapis.com"),

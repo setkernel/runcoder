@@ -91,6 +91,36 @@ test("the time limit stops the run", async () => {
   assert.ok(noService(ctx));
 });
 
+// At test speed a minute is 12 seconds. With a 1-minute limit the warning comes at once.
+test("e at the warning extends the time limit; with no e it stops at the new limit", async () => {
+  const ctx = sandbox("t14b");
+  const r = start(ctx, undefined, { env: { RUNCODER_MAX_MINUTES: "1", RUNCODER_EXTEND_MINUTES: "1" } });
+  assert.ok(await r.waitFor("Stopping by itself in 1 minute (limit 1 minutes). Press e to add another 1 minutes.", 60), r.out());
+  r.press("e");
+  assert.ok(await r.waitFor("Extended by 1 minutes: now stops by itself after 2 minutes.", 10), r.out());
+  assert.ok(await r.waitFor("(limit 2 minutes). Press e", 10), r.out()); // asked again near the new end
+  assert.ok(await r.waitFor("Reached the 2-minute limit; shutting down.", 60), r.out());
+  assert.ok(!r.has("Reached the 1-minute limit"), r.out());
+  await r.done();
+  assert.ok(noService(ctx));
+});
+
+test("extending is off with RUNCODER_EXTEND_MINUTES=0 and without a keyboard", async () => {
+  let ctx = sandbox("t14c");
+  const r = start(ctx, undefined, { env: { RUNCODER_MAX_MINUTES: "1", RUNCODER_EXTEND_MINUTES: "0" } });
+  assert.ok(await r.waitFor("Stopping by itself in 1 minute (limit 1 minutes).", 60), r.out());
+  r.press("e");
+  assert.ok(await r.waitFor("Reached the 1-minute limit; shutting down.", 60), r.out());
+  assert.ok(!r.has("Press e") && !r.has("Extended"), r.out());
+  await r.done();
+  assert.ok(noService(ctx));
+
+  ctx = sandbox("t14d");
+  const n = await once(ctx, ["-n", ctx.work], { RUNCODER_MAX_MINUTES: "1" });
+  assert.match(n.out, /Reached the 1-minute limit/);
+  assert.doesNotMatch(n.out, /Press e|extend it near the end/);
+});
+
 test("not logged in: explains, starts nothing", async () => {
   const ctx = sandbox("t15", { touch: ["loggedout"] });
   const r = await once(ctx, ["-n", ctx.work]);

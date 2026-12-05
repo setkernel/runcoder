@@ -118,6 +118,35 @@ async function keepAlive(s, tunnel, region) {
   }
 }
 
+// The credit ran out during the session: from here on the user's card pays. Ask first; only a y
+// keeps going. No answer in time, or no keyboard to ask on, shuts down (unless RUNCODER_ALLOW_PAID=1).
+async function creditGoOn(s, c) {
+  warn(cost.creditLine(c, liveSeconds()));
+  const rate = cost.rateLine(c, liveSeconds());
+  if (s.allowPaid) {
+    say(`RUNCODER_ALLOW_PAID=1: carrying on, charged to your card at ${rate}.`);
+    notify("monthly credit used up, now charging your card");
+    return true;
+  }
+  if (!isInteractive()) {
+    say("The monthly credit is used up and there is no keyboard to ask on; shutting down so nothing more is charged.");
+    notify("monthly credit used up: shutting down");
+    return false;
+  }
+  const wait = s.creditAnswerMinutes;
+  notify(`monthly credit used up: press y in the runcoder window within ${wait} minutes to keep going, or it shuts down`);
+  say(`The monthly credit is used up. From now on this session is charged to your card at ${rate}.`);
+  say(`Press y to keep going, anything else to shut down. Shutting down by itself in ${wait} minutes.`);
+  const k = await key(wait * 60 * s.timeScale);
+  if (state.cleaning) return false; // q or Ctrl+C while asking: cleanup is already running
+  if (/^[yY]$/.test(k)) {
+    say("Going on; this session is now charged to your card. Press q here to stop at any time.");
+    return true;
+  }
+  say(k ? "Shutting down." : `No answer in ${wait} minutes; shutting down.`);
+  return false;
+}
+
 async function session(s, workdir, tunnel, region) {
   const c = state.c;
   const started = Date.now();
@@ -127,7 +156,9 @@ async function session(s, workdir, tunnel, region) {
   let lastReport = 0;
   let creditWarned = cost.creditUsedUp(c, liveSeconds());
   say("Press q here when you are done (or Ctrl+C, or close this window): everything is shut down and deleted.");
-  say(`Press r to reopen Qwen Code where you left off. It stops by itself after ${s.maxMinutes} minutes.`);
+  let limit = s.maxMinutes; // e at the warning moves it later
+  const canExtend = s.extendMinutes > 0 && isInteractive();
+  say(`Press r to reopen Qwen Code where you left off. It stops by itself after ${s.maxMinutes} minutes${canExtend ? " (you can extend it near the end)" : ""}.`);
   for (;;) {
     const k = isInteractive() ? await key(s.tick) : (await sleep(s.tick), ""); // q is quitOnQ's, from cmdUp
     if (state.cleaning) return; // q or Ctrl+C: cleanup ends the run; don't reopen the tunnel it closed
@@ -135,6 +166,11 @@ async function session(s, workdir, tunnel, region) {
       await openQwen(s, workdir, "--continue");
       qwenSeen = false;
       qwenGoneAt = 0;
+    }
+    if (/^[eE]$/.test(k) && canExtend && warned) {
+      limit += s.extendMinutes;
+      warned = false;
+      say(`Extended by ${s.extendMinutes} minutes: now stops by itself after ${limit} minutes. You will be asked again near the end.`);
     }
     await keepAlive(s, tunnel, region);
     const minutes = Math.floor((Date.now() - started) / (60e3 * s.timeScale));
@@ -158,16 +194,17 @@ async function session(s, workdir, tunnel, region) {
     }
     if (!creditWarned && cost.creditUsedUp(c, liveSeconds())) {
       creditWarned = true;
-      warn(cost.creditLine(c, liveSeconds()));
-      notify("monthly credit used up, now charging your card");
+      if (!(await creditGoOn(s, c))) return;
     }
-    if (minutes >= s.maxMinutes - 10 && !warned) {
+    if (minutes >= limit - 10 && !warned) {
       warned = true;
-      say(`Stopping by itself in 10 minutes (limit ${s.maxMinutes} minutes; set RUNCODER_MAX_MINUTES to change).`);
-      notify("runcoder stops in 10 minutes");
+      const left = Math.max(0, limit - minutes);
+      const extend = canExtend ? ` Press e to add another ${s.extendMinutes} minutes.` : "";
+      say(`Stopping by itself in ${left} minute${left === 1 ? "" : "s"} (limit ${limit} minutes).${extend}`);
+      notify(canExtend ? `runcoder stops in ${left} minutes: press e in its window to add ${s.extendMinutes}` : `runcoder stops in ${left} minutes`);
     }
-    if (minutes >= s.maxMinutes) {
-      say(`Reached the ${s.maxMinutes}-minute limit; shutting down.`);
+    if (minutes >= limit) {
+      say(`Reached the ${limit}-minute limit; shutting down.`);
       return;
     }
   }
