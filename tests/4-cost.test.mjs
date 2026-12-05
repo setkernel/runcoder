@@ -3,7 +3,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { sandbox, start, once, startGoogle, noService, calls, google } from "./helpers.mjs";
+import { sandbox, start, once, startGoogle, noService, calls, google, sleep } from "./helpers.mjs";
 
 let server;
 before(async () => (server = await startGoogle()));
@@ -153,4 +153,61 @@ test("a size Cloud Run would refuse stops before anything starts; down still wor
   }
   assert.doesNotMatch(calls(ctx), /run deploy/);
   assert.equal((await once(ctx, ["down"], { RUNCODER_GPUS: "2" })).code, 0);
+});
+
+// ---------------------------------------------------------------- the credit runs out mid-session
+// 10000 billed seconds with no free tier cost CA$12.61; a credit of CA$12.64 leaves 3 cents, which
+// a fake session uses up about 20 seconds after its server starts.
+const nearlyUsed = [["us-central1", "runcoder-00001-ccc", 10000]];
+const tight = { RUNCODER_FREE_TIER: "0", RUNCODER_MONTHLY_CREDIT: "12.64", RUNCODER_CREDIT_ANSWER_MINUTES: "0.5" };
+const asked = "Press y to keep going, anything else to shut down.";
+
+test("credit runs out mid-session: asks, and anything but y deletes everything", async () => {
+  const ctx = sandbox("t40", { billed: nearlyUsed });
+  const r = start(ctx, ["-n", ctx.work], { env: tight });
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  assert.ok(!r.has(asked), r.out()); // not asked before the credit is actually gone
+  assert.ok(await r.waitFor(asked, 90), r.out());
+  assert.ok(r.has("From now on this session is charged to your card at CA$4.54 per hour."), r.out());
+  r.press("n");
+  assert.equal(await r.done(60), 0, r.out());
+  assert.ok(r.has("Done: runcoder is deleted"), r.out());
+  assert.ok(noService(ctx));
+});
+
+test("credit runs out mid-session: y keeps going until q", async () => {
+  const ctx = sandbox("t41", { billed: nearlyUsed });
+  const r = start(ctx, ["-n", ctx.work], { env: tight });
+  assert.ok(await r.waitFor(asked, 120), r.out());
+  r.press("y");
+  assert.ok(await r.waitFor("Going on; this session is now charged to your card.", 10), r.out());
+  await sleep(4);
+  assert.ok(!r.has("shutting down"), r.out());
+  assert.equal(r.child.exitCode, null);
+  r.press("q");
+  await r.done(60);
+  assert.ok(noService(ctx));
+});
+
+test("credit runs out mid-session: no answer shuts down by itself", async () => {
+  const ctx = sandbox("t42", { billed: nearlyUsed });
+  const r = start(ctx, ["-n", ctx.work], { env: tight });
+  assert.ok(await r.waitFor(asked, 120), r.out());
+  assert.ok(await r.waitFor("No answer in 0.5 minutes; shutting down.", 30), r.out());
+  await r.done(60);
+  assert.ok(noService(ctx));
+});
+
+test("credit runs out without a keyboard: shuts down unless RUNCODER_ALLOW_PAID=1", async () => {
+  let ctx = sandbox("t43", { billed: nearlyUsed });
+  const r = await once(ctx, ["-n", ctx.work], tight);
+  assert.match(r.out, /no keyboard to ask on; shutting down so nothing more is charged/);
+  assert.ok(noService(ctx));
+
+  ctx = sandbox("t44", { billed: nearlyUsed });
+  const p = start(ctx, ["-n", ctx.work], { env: { ...tight, RUNCODER_ALLOW_PAID: "1", RUNCODER_MAX_MINUTES: "3" }, keyboard: false });
+  assert.ok(await p.waitFor("RUNCODER_ALLOW_PAID=1: carrying on, charged to your card", 120), p.out());
+  await p.done(120); // the 3-minute limit (36 seconds at test speed) ends it
+  assert.ok(p.has("minute limit; shutting down"), p.out());
+  assert.ok(noService(ctx));
 });
