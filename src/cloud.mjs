@@ -2,6 +2,7 @@
 // the signing in (`gcloud auth login`); runcoder keeps no credentials of its own.
 
 import { run, sleep } from "./proc.mjs";
+import { revisionSuffix } from "./config.mjs";
 import { say, warn, die, log } from "./ui.mjs";
 
 export function gcloud(s, args, opts) {
@@ -111,7 +112,8 @@ export async function deploy(s, onAttempt, aborted = () => false) {
     onAttempt(region);
     const r = await gcloud(s, [
       "run", "deploy", s.service, `--region=${region}`, `--image=${s.image}`,
-      `--cpu=${s.cpu}`, `--memory=${s.memory}`, "--gpu=1", `--gpu-type=${s.gpu}`, "--no-gpu-zonal-redundancy",
+      `--cpu=${s.cpu}`, `--memory=${s.memory}`, `--gpu=${s.gpus}`, `--gpu-type=${s.gpu}`, "--no-gpu-zonal-redundancy",
+      `--revision-suffix=${revisionSuffix(s)}`,
       "--no-cpu-throttling", "--min-instances=0", "--max-instances=1", "--concurrency=4", "--timeout=3600",
       "--no-allow-unauthenticated", "--labels=managed-by=runcoder",
       `--set-env-vars=OLLAMA_HOST=0.0.0.0:8080,OLLAMA_KEEP_ALIVE=-1,OLLAMA_CONTEXT_LENGTH=${s.context},OLLAMA_NUM_PARALLEL=1`,

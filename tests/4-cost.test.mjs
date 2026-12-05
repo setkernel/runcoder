@@ -87,3 +87,59 @@ test("the L4 GPU is priced from its own price list entry", async () => {
   const r = await once(ctx, ["credit"], { RUNCODER_GPU: "nvidia-l4", RUNCODER_CPU: "8", RUNCODER_MEMORY: "32Gi" });
   assert.match(r.out, /60\.0 min {2}CA\$0\.96/);
 });
+
+// ---------------------------------------------------------------- half a GPU (RUNCODER_GPUS=0.5)
+const half = { RUNCODER_GPUS: "0.5" };
+
+test("half a GPU: half the GPU price, 10 CPU and 40Gi, and the size recorded in the revision", async () => {
+  const ctx = sandbox("t30");
+  const r = start(ctx, ["-n", ctx.work], { env: half });
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  assert.ok(r.has("on half a Cloud Run GPU (nvidia-rtx-pro-6000)"), r.out());
+  assert.ok(r.has("It bills CA$0.94 per hour while Cloud Run's free CPU and memory last (about 334 more minutes), then CA$2.27"), r.out());
+  assert.ok(r.has("about 573 more GPU minutes"), r.out());
+  r.press("q");
+  await r.done();
+  assert.ok(noService(ctx));
+  assert.match(calls(ctx), /run deploy .*--cpu=10 --memory=40Gi --gpu=0\.5 --gpu-type=nvidia-rtx-pro-6000 .*--revision-suffix=g50c10m40-[a-z0-9]+ /);
+});
+
+test("a full GPU records its size too", async () => {
+  const ctx = sandbox("t31");
+  const r = start(ctx);
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  r.press("q");
+  await r.done();
+  assert.match(calls(ctx), /run deploy .*--cpu=20 --memory=80Gi --gpu=1 --gpu-type=nvidia-rtx-pro-6000 .*--revision-suffix=g100c20m80-[a-z0-9]+ /);
+});
+
+test("each session is priced at the size it ran; older revisions as a full GPU", async () => {
+  const ctx = sandbox("t32", {
+    billed: [
+      ["us-central1", "runcoder-00001-aaa", 3600],
+      ["us-central1", "runcoder-g50c10m40-mq3x2k9", 3600],
+    ],
+  });
+  const c = (await once(ctx, ["credit"], half)).out;
+  assert.match(c, /us-central1\s+60\.0 min {2}CA\$1\.87\n/);
+  assert.match(c, /us-central1\s+60\.0 min {2}CA\$0\.94 {2}\(half GPU\)/);
+  assert.match(c, /Total CA\$2\.81: /);
+});
+
+test("a size Cloud Run would refuse stops before anything starts; down still works", async () => {
+  const ctx = sandbox("t33");
+  for (const [env, says] of [
+    [{ RUNCODER_GPUS: "0.5", RUNCODER_GPU: "nvidia-l4" }, /Half a GPU exists only for nvidia-rtx-pro-6000/],
+    [{ RUNCODER_GPUS: "0.5", RUNCODER_CPU: "20" }, /Half an RTX PRO 6000 needs 10, 12, 14 or 16 CPU/],
+    [{ RUNCODER_GPUS: "0.5", RUNCODER_MEMORY: "80Gi" }, /40Gi to 4Gi per CPU/],
+    [{ RUNCODER_GPUS: "2" }, /RUNCODER_GPUS must be 1 or 0\.5, not 2/],
+    [{ RUNCODER_CPU: "8" }, /A full RTX PRO 6000 needs at least 20 CPU and 80Gi/],
+  ]) {
+    const r = await once(ctx, ["-n", ctx.work], env);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, says);
+    assert.match(r.out, /Nothing was started/);
+  }
+  assert.doesNotMatch(calls(ctx), /run deploy/);
+  assert.equal((await once(ctx, ["down"], { RUNCODER_GPUS: "2" })).code, 0);
+});
