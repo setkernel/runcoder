@@ -42,7 +42,8 @@ runcoder ~/code/my-project
 ```
 
 1. It deploys the server (Cloud Run, one GPU, `us-central1`, then `europe-west4` if that region
-   has no GPU free) and opens a private tunnel to it on `localhost:11435`.
+   has no GPU free) and opens a private tunnel to it. Qwen Code reaches it through a small relay
+   on `127.0.0.1:11435` (the tunnel is on 11436), so runcoder can see when you are using it.
 2. It downloads the model to the server (about 10 minutes for 30 GB), loads it onto the GPU and
    times a test answer.
 3. It opens Qwen Code in a new terminal window, in your folder, pointed at the server.
@@ -72,10 +73,15 @@ Other commands:
 Something that bills by the second must never be left running. runcoder deletes the server when:
 
 - you press q, press Ctrl+C, or close its window (on Windows, see the note under "Use" above);
-- Qwen Code has been closed for 15 minutes (`RUNCODER_QWEN_IDLE_MINUTES`);
-- the session reaches 150 minutes (`RUNCODER_MAX_MINUTES`). Ten minutes before, it notifies you;
-  press e in its window to add another 60 minutes (`RUNCODER_EXTEND_MINUTES`), as often as you
-  like. Without an e it stops as planned;
+- Qwen Code has been closed for 15 minutes and nothing else is using the model
+  (`RUNCODER_QWEN_IDLE_MINUTES`);
+- the model has not been used for 30 minutes (`RUNCODER_IDLE_MINUTES`). Ten minutes before, it
+  notifies you; any request from Qwen Code (or e in its window) cancels that;
+- the session reaches 150 minutes (`RUNCODER_MAX_MINUTES`) and you are not using it. Ten minutes
+  before, it notifies you; press e to add another 60 minutes (`RUNCODER_EXTEND_MINUTES`). If
+  Qwen Code sent a request in the last 10 minutes, or an answer is still being written, it never
+  stops you: it adds the 60 minutes by itself and says so. `RUNCODER_EXTEND_MINUTES=0` makes the
+  limit hard;
 - the monthly credit runs out during the session and you don't press y to go on (see [Cost](#cost));
 - the model is lost and does not come back after three tries;
 - anything goes wrong during start-up.
@@ -204,7 +210,8 @@ the environment for one run (`RUNCODER_MAX_MINUTES=60 runcoder .`).
 | `RUNCODER_MAX_MINUTES` | `150` | Time limit for one session |
 | `RUNCODER_EXTEND_MINUTES` | `60` | What e adds at the limit warning; `0` turns extending off |
 | `RUNCODER_QWEN_IDLE_MINUTES` | `15` | Shut down this long after Qwen Code closes |
-| `RUNCODER_PORT` | `11435` | Local end of the tunnel |
+| `RUNCODER_IDLE_MINUTES` | `30` | Shut down after this long without a request from Qwen Code; `0` turns it off |
+| `RUNCODER_PORT` | `11435` | Local relay Qwen Code talks to; the tunnel uses the port above it |
 | `RUNCODER_OPEN` | `auto` | `none` prints the Qwen Code command instead of opening a window |
 | `RUNCODER_FREE_TIER` | `1` | `0` if the Cloud Run free tier is used elsewhere |
 | `RUNCODER_ALLOW_PAID` | `0` | `1` lets a run without a keyboard go past the credit |

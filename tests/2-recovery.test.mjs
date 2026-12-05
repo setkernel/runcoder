@@ -67,7 +67,7 @@ test("a second copy is refused and leaves the first alone", async () => {
   const ctx = sandbox("t7");
   const r = start(ctx);
   assert.ok(await r.waitFor("Press q here", 60), r.out());
-  const second = await once(ctx, ["-n", ctx.work], { RUNCODER_PORT: String(PORT + 1) });
+  const second = await once(ctx, ["-n", ctx.work], { RUNCODER_PORT: String(PORT + 2) });
   assert.equal(second.code, 1);
   assert.match(second.out, /already running/);
   assert.ok(existsSync(fake(ctx, "svc-us-central1")));

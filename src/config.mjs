@@ -85,6 +85,7 @@ export function loadSettings() {
     maxMinutes: num("MAX_MINUTES", 150), // hard stop for one session
     extendMinutes: num("EXTEND_MINUTES", 60), // e at the 10-minute warning adds this much; 0 = off
     qwenIdleMinutes: num("QWEN_IDLE_MINUTES", 15), // shut down this long after Qwen Code closes
+    idleMinutes: num("IDLE_MINUTES", 30), // shut down after this long without a request from Qwen Code; 0 = off
     pullTimeoutMinutes: num("PULL_TIMEOUT_MINUTES", 45),
     open: get("OPEN", "auto"), // auto | none (print the command instead)
     tick: num("TICK", 30), // seconds between keep-alive checks
@@ -99,7 +100,9 @@ export function loadSettings() {
     billingApi: get("BILLING_API", "https://cloudbilling.googleapis.com"),
     interactive: process.stdin.isTTY === true || env.RUNCODER_INTERACTIVE === "1",
   };
-  s.baseUrl = `http://localhost:${s.port}`;
+  // Qwen Code and runcoder talk to the relay (src/relay.mjs) on RUNCODER_PORT; the tunnel is one up.
+  s.tunnelPort = s.port + 1;
+  s.baseUrl = `http://127.0.0.1:${s.port}`;
   return s;
 }
 

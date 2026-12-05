@@ -5,13 +5,14 @@ import { resolve } from "node:path";
 import { paths, configExists, shapeProblem } from "./config.mjs";
 import { serviceRegions, deleteEverything, activeInstances, preflight, deploy } from "./cloud.mjs";
 import * as cost from "./cost.mjs";
+import { Relay } from "./relay.mjs";
 import { Tunnel, httpCode, modelReady, freePort, waitForTunnel, waitForModel, warmModel, keepAwake } from "./tunnel.mjs";
 import { writeQwenSettings, qwenSessions, openQwen, qwenAlive, stopQwen } from "./qwen.mjs";
 import { alive, commandOf, killTree, sleep } from "./proc.mjs";
 import { say, warn, die, notify, key, quitOnQ, startKeyboard, stopKeyboard, logFile, isInteractive } from "./ui.mjs";
 
 // What cleanup needs to know about this run.
-export const state = { deploying: null, own: false, locked: false, deployStart: 0, tunnel: null, awake: null, c: null, s: null, cleaning: false };
+export const state = { deploying: null, own: false, locked: false, deployStart: 0, tunnel: null, relay: null, awake: null, c: null, s: null, cleaning: false };
 const liveSeconds = () => (state.deployStart ? (Date.now() - state.deployStart) / 1000 : 0);
 const costSoFar = () => cost.money(state.c, cost.sessionCost(state.c, liveSeconds()));
 
@@ -56,6 +57,7 @@ export async function cleanup(rc) {
   stopKeyboard();
   if (state.locked) await stopQwen(); // only the run holding the lock owns the Qwen window
   state.tunnel?.close();
+  state.relay?.close();
   if (state.awake) killTree(state.awake.pid);
   if (state.own) {
     const { s, c } = state;
@@ -90,6 +92,7 @@ export async function cleanup(rc) {
     }
   }
   state.tunnel?.close();
+  state.relay?.close();
   if (state.locked) rmSync(paths.lock, { recursive: true, force: true });
   return rc;
 }
@@ -147,7 +150,7 @@ async function creditGoOn(s, c) {
   return false;
 }
 
-async function session(s, workdir, tunnel, region) {
+async function session(s, workdir, tunnel, region, relay) {
   const c = state.c;
   const started = Date.now();
   let warned = false;
@@ -156,9 +159,15 @@ async function session(s, workdir, tunnel, region) {
   let lastReport = 0;
   let creditWarned = cost.creditUsedUp(c, liveSeconds());
   say("Press q here when you are done (or Ctrl+C, or close this window): everything is shut down and deleted.");
-  let limit = s.maxMinutes; // e at the warning moves it later
+  let limit = s.maxMinutes; // e at the warning, or use near the end, moves it later
   const canExtend = s.extendMinutes > 0 && isInteractive();
-  say(`Press r to reopen Qwen Code where you left off. It stops by itself after ${s.maxMinutes} minutes${canExtend ? " (you can extend it near the end)" : ""}.`);
+  const minute = 60e3 * s.timeScale;
+  // "In use": Qwen Code sent a request in the last 10 minutes (or the idle time, if shorter), or one is running.
+  const inUse = () => relay.usedWithin(Math.min(10, s.idleMinutes || 10) * minute);
+  let idleWarned = false;
+  const idleWarnAt = s.idleMinutes - Math.min(10, s.idleMinutes / 2);
+  const idle = s.idleMinutes > 0 ? ` or after ${s.idleMinutes} minutes without use` : "";
+  say(`Press r to reopen Qwen Code where you left off. It stops by itself after ${s.maxMinutes} minutes${idle}; while you are using it near the end it keeps going${s.extendMinutes > 0 ? "" : " (set RUNCODER_EXTEND_MINUTES to allow that)"}.`);
   for (;;) {
     const k = isInteractive() ? await key(s.tick) : (await sleep(s.tick), ""); // q is quitOnQ's, from cmdUp
     if (state.cleaning) return; // q or Ctrl+C: cleanup ends the run; don't reopen the tunnel it closed
@@ -172,6 +181,7 @@ async function session(s, workdir, tunnel, region) {
       warned = false;
       say(`Extended by ${s.extendMinutes} minutes: now stops by itself after ${limit} minutes. You will be asked again near the end.`);
     }
+    if (/^[eE]$/.test(k) && idleWarned) relay.lastUse = Date.now(); // e answers the idle warning too
     await keepAlive(s, tunnel, region);
     const minutes = Math.floor((Date.now() - started) / (60e3 * s.timeScale));
 
@@ -183,7 +193,7 @@ async function session(s, workdir, tunnel, region) {
       say(`Qwen Code was closed. Press q to delete everything, or r to reopen it where you left off. Shutting down by itself in ${s.qwenIdleMinutes} minutes.`);
       notify("Qwen Code closed: press q in the runcoder window to delete everything");
     }
-    if (qwenGoneAt && Date.now() - qwenGoneAt >= s.qwenIdleMinutes * 60e3 * s.timeScale) {
+    if (qwenGoneAt && Date.now() - qwenGoneAt >= s.qwenIdleMinutes * minute && !inUse()) {
       say(`Qwen Code has been closed for ${s.qwenIdleMinutes} minutes; shutting down.`);
       return;
     }
@@ -196,14 +206,37 @@ async function session(s, workdir, tunnel, region) {
       creditWarned = true;
       if (!(await creditGoOn(s, c))) return;
     }
+    // Not used for a while: warn, then shut down. Any request from Qwen Code (or e) cancels it.
+    if (s.idleMinutes > 0 && relay.inFlight === 0) {
+      const idleFor = (Date.now() - (relay.lastUse || started)) / minute;
+      if (idleFor < idleWarnAt) idleWarned = false;
+      else if (idleFor >= s.idleMinutes) {
+        say(`Not used for ${s.idleMinutes} minute${s.idleMinutes === 1 ? "" : "s"}; shutting down.`);
+        return;
+      } else if (!idleWarned) {
+        idleWarned = true;
+        const left = Math.max(1, Math.round(s.idleMinutes - idleFor));
+        const unused = Math.max(1, Math.round(idleFor));
+        say(`Not used for ${unused} minute${unused === 1 ? "" : "s"}; stopping in ${left} minute${left === 1 ? "" : "s"} unless you use it${isInteractive() ? " (or press e)" : ""}.`);
+        notify(`runcoder unused: stops in ${left} minutes unless you use it`);
+      }
+    }
     if (minutes >= limit - 10 && !warned) {
       warned = true;
       const left = Math.max(0, limit - minutes);
       const extend = canExtend ? ` Press e to add another ${s.extendMinutes} minutes.` : "";
-      say(`Stopping by itself in ${left} minute${left === 1 ? "" : "s"} (limit ${limit} minutes).${extend}`);
-      notify(canExtend ? `runcoder stops in ${left} minutes: press e in its window to add ${s.extendMinutes}` : `runcoder stops in ${left} minutes`);
+      const keep = s.extendMinutes > 0 ? " unless you are still using it" : "";
+      say(`Stopping by itself in ${left} minute${left === 1 ? "" : "s"} (limit ${limit} minutes)${keep}.${extend}`);
+      notify(canExtend ? `runcoder stops in ${left} minutes${keep}: press e in its window to add ${s.extendMinutes}` : `runcoder stops in ${left} minutes${keep}`);
     }
     if (minutes >= limit) {
+      if (s.extendMinutes > 0 && inUse()) {
+        limit += s.extendMinutes;
+        warned = false;
+        say(`You are still using it: extended by ${s.extendMinutes} minutes, now stops by itself after ${limit} minutes (cost so far about ${costSoFar()}).`);
+        notify(`runcoder still in use: extended by ${s.extendMinutes} minutes`);
+        continue;
+      }
       say(`Reached the ${limit}-minute limit; shutting down.`);
       return;
     }
@@ -271,6 +304,11 @@ export async function cmdUp(s, argv, quit) {
   writeQwenSettings(s);
   mode = await chooseQwenSession(s, workdir, mode);
   await freePort(s);
+  try {
+    state.relay = await new Relay(s.port, s.tunnelPort).start();
+  } catch {
+    die(`Port ${s.port} is already in use on this machine by another program. Free it or set RUNCODER_PORT.`);
+  }
   let leftover;
   try {
     leftover = await serviceRegions(s);
@@ -306,7 +344,7 @@ export async function cmdUp(s, argv, quit) {
   await warmModel(s);
   notify("runcoder is ready");
   await openQwen(s, workdir, mode);
-  await session(s, workdir, tunnel, region);
+  await session(s, workdir, tunnel, region, state.relay);
 }
 
 export async function cmdStatus(s) {

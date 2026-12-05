@@ -1,6 +1,7 @@
 // The private tunnel to the server (`gcloud run services proxy`), and the model on it.
 
 import { readFileSync, writeFileSync, rmSync } from "node:fs";
+import net from "node:net";
 import { paths } from "./config.mjs";
 import { gcloud } from "./cloud.mjs";
 import { start, alive, commandOf, killTree, has, sleep } from "./proc.mjs";
@@ -16,7 +17,7 @@ export class Tunnel {
     if (this.closed) return; // cleanup closed it; a loop still running must not reopen it
     this.stop();
     const s = this.s;
-    this.child = start("gcloud", [`--project=${s.project}`, "--quiet", "run", "services", "proxy", s.service, `--region=${this.region}`, `--port=${s.port}`], {
+    this.child = start("gcloud", [`--project=${s.project}`, "--quiet", "run", "services", "proxy", s.service, `--region=${this.region}`, `--port=${s.tunnelPort}`], {
       stdio: ["ignore", "ignore", "pipe"],
     });
     this.child.stderr?.on("data", (d) => log(`proxy: ${String(d).trim()}`));
@@ -59,8 +60,21 @@ export async function modelReady(s) {
 }
 
 // A run killed outright (kill -9, power loss) leaves its tunnel holding the port; close only that.
+// True if nothing on this computer holds the port on 127.0.0.1.
+function canListen(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once("error", () => resolve(false));
+    srv.listen(port, "127.0.0.1", () => srv.close(() => resolve(true)));
+  });
+}
+
+// The relay needs RUNCODER_PORT and the tunnel the port above it. A tunnel left behind by an
+// earlier run is closed; anything else holding either port stops the run before anything bills.
 export async function freePort(s) {
-  if ((await httpCode(s, "/", 2)) === 0) return;
+  const ports = [s.port, s.tunnelPort];
+  const free = async () => (await Promise.all(ports.map(canListen))).every(Boolean);
+  if (await free()) return;
   let pid = 0;
   try {
     pid = Number(readFileSync(paths.proxyPid, "utf8"));
@@ -71,11 +85,11 @@ export async function freePort(s) {
     rmSync(paths.proxyPid, { force: true });
     await sleep(2);
   }
-  if ((await httpCode(s, "/", 2)) !== 0) die(`Port ${s.port} is already in use on this machine by another program. Free it or set RUNCODER_PORT.`);
+  for (const port of ports) if (!(await canListen(port))) die(`Port ${port} is already in use on this machine by another program. Free it or set RUNCODER_PORT (runcoder uses it and the port above it).`);
 }
 
 export async function waitForTunnel(s, tunnel) {
-  say(`Opening a private tunnel to the server on localhost:${s.port}...`);
+  say(`Opening a private tunnel to the server on 127.0.0.1:${s.port}...`);
   for (let i = 0; i < 60; i++) {
     if ((await httpCode(s, "/api/tags", 30)) === 200) return;
     if (!tunnel.alive()) tunnel.start();
