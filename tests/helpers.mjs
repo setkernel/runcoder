@@ -25,7 +25,7 @@ const PRICES = {
   "Services CPU (Instance-based billing)": 25632,
   "Services Memory (Instance-based billing)": 2848,
 };
-export const google = { billed: [], down: false, calls: [], url: "" };
+export const google = { billed: [], down: false, calls: [], url: "", hf: {} };
 export async function startGoogle() {
   const server = createServer((req, res) => {
     const path = req.url.split("?")[0];
@@ -35,6 +35,12 @@ export async function startGoogle() {
       res.end(JSON.stringify(o));
     };
     if (google.down) return json({ error: { message: "down" } }, 503);
+    // Hugging Face's file list, for models built on the server from parts
+    const hf = path.match(/^\/api\/models\/([^/]+\/[^/]+)\/tree\/main\/(.+)$/);
+    if (hf) {
+      if (!google.hf[`${hf[1]}/${hf[2]}`]) return json({ error: "not found" }, 404);
+      return json(google.hf[`${hf[1]}/${hf[2]}`]);
+    }
     if (path.endsWith("/skus")) {
       const skus = [];
       for (const region of ["us-central1", "europe-west4"])
@@ -92,6 +98,7 @@ export function sandbox(name, { config = true, billed = [], googleDown = false, 
     RUNCODER_OPEN: "none",
     RUNCODER_MONITORING_API: google.url,
     RUNCODER_BILLING_API: google.url,
+    RUNCODER_HF_API: google.url,
   };
   return ctx;
 }

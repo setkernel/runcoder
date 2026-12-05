@@ -64,6 +64,7 @@ Other commands:
 | `runcoder status` | Whether a runcoder server exists (so whether anything can bill), and the credit left. |
 | `runcoder credit` | This billing month's sessions with Google's billed minutes and cost. |
 | `runcoder down` | Delete the server without starting anything. Use it if a run was killed. |
+| `runcoder models`, `runcoder model NAME` | The models runcoder knows; pick one for the next session (see [Choosing a model and GPU](#choosing-a-model-and-gpu)). |
 | `runcoder help` | All commands and options. |
 
 ## Safety
@@ -125,21 +126,37 @@ Cloud Run gives each server one GPU of one of these sizes, nothing bigger:
 CPU and memory are billed on top, after Cloud Run's free tier (see [Cost](#cost)). runcoder checks
 the GPU, CPU and memory against Cloud Run's limits before it starts anything.
 
-Combinations that fit:
-
-| Model (`RUNCODER_MODEL`) | Size | GPU | Notes |
-| --- | --- | --- | --- |
-| `qwen3.8:27b-q8_0` (default) | 30 GB | full or half | Run on a real full GPU with the script runcoder grew from (about 48 tokens a second) |
-| `qwen4:35b-a3b` | 37 GB | full or half | Newer (December 2026), stronger on Qwen's coding benchmarks; needs `RUNCODER_IMAGE=ollama/ollama:0.40.21` or later. Not yet run on a real GPU with runcoder |
-| `qwen3.8:27b-q4_K_M` | 18 GB | L4 | Smaller and less exact |
-
-For example, Qwen4 on half a GPU, in the config file:
+To switch model, pick one by name; the next session uses it:
 
 ```
-RUNCODER_MODEL=qwen4:35b-a3b
-RUNCODER_IMAGE=ollama/ollama:0.40.21
-RUNCODER_GPUS=0.5
+runcoder models          # the list below, with the one set now
+runcoder model qwen4     # or its number; with no name it asks
 ```
+
+That writes `RUNCODER_MODEL`, `RUNCODER_IMAGE` and `RUNCODER_GPUS` to the config file and keeps
+every other setting. The list (Ollama library tags with tool calls, which Qwen Code needs; sizes
+checked December 2026):
+
+| Name | Ollama tag | Size | GPU | Notes |
+| --- | --- | --- | --- | --- |
+| `qwen4` | `qwen4:35b-a3b` | 37 GB | half | Qwen's newest, best on Qwen's own coding benchmarks |
+| `qwen3.8` (default) | `qwen3.8:27b-q8_0` | 30 GB | half | Run most with runcoder (about 48 tokens a second on a full GPU) |
+| `qwen3-coder` | `qwen3-coder:30b-a3b-q8_0` | 33 GB | half | Qwen's coding model, a year older |
+| `glm-4.7-flash` | `glm-4.7-flash:q8_0` | 32 GB | half | Z.ai's small GLM |
+| `nemotron` | `nemotron-3.5-lightning:30b-a3b-q8_0` | 35 GB | half | NVIDIA's; 1M-token context |
+| `gpt-oss` | `gpt-oss:120b` | 65 GB | full | OpenAI's open model |
+| `qwen4-abliterated` | `hf.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF:UD-Q4_K_XL` | 36 GB | half | Qwen4 with refusals removed, from Hugging Face; see below |
+
+`qwen4-abliterated` is Qwen4 with its refusals edited out by a Hugging Face user (SC117); its card
+calls it a research release and measured no coding or tool-call quality. Hugging Face holds it as
+two parts, which `ollama pull` cannot take, so the server builds it: it installs curl, streams each
+part from Hugging Face into Ollama (which checks each part's SHA-256), and creates the model with the
+official Qwen4's chat renderer and tool-call parser. The download shows as "part 1 of 2" and a running
+total of GB.
+
+Only `qwen3.8` has had a real session with runcoder so far. Any other Ollama model works too: set
+`RUNCODER_MODEL` (and `RUNCODER_GPUS`, `RUNCODER_IMAGE` if it needs them) in the config file. On an
+L4, for example, `qwen3.8:27b-q4_K_M` (18 GB) fits.
 
 **Half a GPU is a Cloud Run preview.** Google offers it only in `us-central1` for now, so runcoder
 tries no other region with it, and deploys it with `gcloud beta run deploy` (Cloud Run accepts it only

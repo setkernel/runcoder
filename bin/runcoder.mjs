@@ -17,6 +17,9 @@ const HELP = `runcoder: a private open coding model on a Google Cloud Run GPU, f
   runcoder status    Whether a runcoder service exists (so whether anything can bill), and the credit left.
   runcoder credit    This billing month's runs with Google's billed minutes and cost, and the credit left.
   runcoder down      Delete the service without starting anything (recovery).
+  runcoder models    The models runcoder knows, their size and the GPU each needs.
+  runcoder model NAME
+                     Use that model (name or number from runcoder models) from the next session on.
   runcoder version   Print the version.
   runcoder help      Show this help.
 
@@ -37,6 +40,7 @@ if (["version", "--version", "-v"].includes(cmd)) {
 const { say, Stop, logFile, log } = await import("../src/ui.mjs");
 const { cleanup, cmdUp, cmdStatus, cmdCredit, cmdDown } = await import("../src/session.mjs");
 const { cmdSetup } = await import("../src/setup.mjs");
+const { cmdModels, cmdModel } = await import("../src/models.mjs");
 
 let exiting = false;
 async function finish(rc) {
@@ -65,6 +69,8 @@ try {
   else if (cmd === "status") await cmdStatus(s);
   else if (cmd === "credit") await cmdCredit(s);
   else if (cmd === "down") cmdDown(s);
+  else if (cmd === "models") cmdModels(s);
+  else if (cmd === "model") await cmdModel(s, rest);
   else await cmdUp(s, cmd === undefined ? [] : [cmd, ...rest], () => finish(0));
   await finish(0);
 } catch (e) {

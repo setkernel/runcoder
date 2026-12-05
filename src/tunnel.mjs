@@ -96,6 +96,7 @@ async function pullProgress(s, region) {
         .replace(/pulling manifest.*/, "")
         .replace(/[^ -~]+/g, "")
         .replace(/.*pulling [0-9a-f]+: */, "")
+        .replace(/.*runcoder-import: */, "")
         .replace(/ +/g, " ")
         .trim(),
     );
