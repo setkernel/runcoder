@@ -72,7 +72,9 @@ Something that bills by the second must never be left running. runcoder deletes 
 
 - you press q, press Ctrl+C, or close its window (on Windows, see the note under "Use" above);
 - Qwen Code has been closed for 15 minutes (`RUNCODER_QWEN_IDLE_MINUTES`);
-- the session reaches 150 minutes (`RUNCODER_MAX_MINUTES`);
+- the session reaches 150 minutes (`RUNCODER_MAX_MINUTES`). Ten minutes before, it notifies you;
+  press e in its window to add another 60 minutes (`RUNCODER_EXTEND_MINUTES`), as often as you
+  like. Without an e it stops as planned;
 - the model is lost and does not come back after three tries;
 - anything goes wrong during start-up.
 
@@ -129,7 +131,8 @@ the environment for one run (`RUNCODER_MAX_MINUTES=60 runcoder .`).
 | `RUNCODER_CONTEXT` | `131072` | Context window, in tokens |
 | `RUNCODER_GPU` | `nvidia-rtx-pro-6000` | Cloud Run GPU type (`nvidia-l4` is the other) |
 | `RUNCODER_CPU`, `RUNCODER_MEMORY` | `20`, `80Gi` | Must suit the GPU (Cloud Run's rules) |
-| `RUNCODER_MAX_MINUTES` | `150` | Hard limit for one session |
+| `RUNCODER_MAX_MINUTES` | `150` | Time limit for one session |
+| `RUNCODER_EXTEND_MINUTES` | `60` | What e adds at the limit warning; `0` turns extending off |
 | `RUNCODER_QWEN_IDLE_MINUTES` | `15` | Shut down this long after Qwen Code closes |
 | `RUNCODER_PORT` | `11435` | Local end of the tunnel |
 | `RUNCODER_OPEN` | `auto` | `none` prints the Qwen Code command instead of opening a window |
