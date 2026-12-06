@@ -35,6 +35,7 @@ test("the window runs the installed Qwen Code", async () => {
   const settings = JSON.parse(readFileSync(join(ctx.data, "qwen-home", "settings.json"), "utf8"));
   assert.deepEqual([settings.privacy.usageStatisticsEnabled, settings.telemetry.enabled, settings.general.enableAutoUpdate], [false, false, false]);
   // the model server's own output stays out of Cloud Logging except warnings and errors
+  assert.match(calls(ctx), /,OLLAMA_FLASH_ATTENTION=1,OLLAMA_KV_CACHE_TYPE=q8_0 /);
   assert.match(calls(ctx), /--args=-c,ollama serve 2>&1 \| grep --line-buffered -iE 'level=\(warn\|error\)\|panic\|out of memory\|cuda error\|failed' & sleep 5; until ollama pull /);
   r.press("q");
   await r.done();

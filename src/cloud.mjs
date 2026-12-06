@@ -135,7 +135,10 @@ export async function deploy(s, onAttempt, aborted = () => false) {
       `--revision-suffix=${revisionSuffix(s)}`,
       "--no-cpu-throttling", "--min-instances=0", "--max-instances=1", "--concurrency=4", "--timeout=3600",
       "--no-allow-unauthenticated", "--labels=managed-by=runcoder",
-      `--set-env-vars=OLLAMA_HOST=0.0.0.0:8080,OLLAMA_KEEP_ALIVE=-1,OLLAMA_CONTEXT_LENGTH=${s.context},OLLAMA_NUM_PARALLEL=1`,
+      // Flash attention and an 8-bit conversation cache: measured on half an RTX PRO 6000 with
+      // qwen4 (2026-12-05), a 17,000-token prompt is read 2.5 times faster (5,174 against 2,056
+      // tokens/s) for about 7% slower writing (144 against 155 tokens/s). Coding tools send long prompts.
+      `--set-env-vars=OLLAMA_HOST=0.0.0.0:8080,OLLAMA_KEEP_ALIVE=-1,OLLAMA_CONTEXT_LENGTH=${s.context},OLLAMA_NUM_PARALLEL=1,OLLAMA_FLASH_ATTENTION=1,OLLAMA_KV_CACHE_TYPE=q8_0`,
       "--command=bash",
       `--args=-c,${start}`,
     ]);

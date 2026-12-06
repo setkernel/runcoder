@@ -156,13 +156,20 @@ checked December 2026):
 
 | Name | Ollama tag | Size | GPU | Notes |
 | --- | --- | --- | --- | --- |
-| `qwen4` | `qwen4:35b-a3b` | 37 GB | half | Qwen's newest, best on Qwen's own coding benchmarks |
+| `qwen4` | `qwen4:35b-a3b` | 37 GB | half | Qwen's newest, best on Qwen's own coding benchmarks; about 145 tokens a second |
 | `qwen3.8` (default) | `qwen3.8:27b-q8_0` | 30 GB | half | Run most with runcoder (about 48 tokens a second on a full GPU) |
 | `qwen3-coder` | `qwen3-coder:30b-a3b-q8_0` | 33 GB | half | Qwen's coding model, a year older |
 | `glm-4.7-flash` | `glm-4.7-flash:q8_0` | 32 GB | half | Z.ai's small GLM |
 | `nemotron` | `nemotron-3.5-lightning:30b-a3b-q8_0` | 35 GB | half | NVIDIA's; 1M-token context |
 | `gpt-oss` | `gpt-oss:120b` | 65 GB | full | OpenAI's open model |
-| `qwen4-abliterated` | `hf.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF:UD-Q4_K_XL` | 36 GB | half | Qwen4 with refusals removed, from Hugging Face; see below |
+| `qwen4-abliterated` | `hf.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF:UD-Q4_K_XL` | 36 GB | half | Qwen4 with refusals removed, from Hugging Face; about 130 tokens a second; see below |
+
+Speeds measured on half an RTX PRO 6000 on 2026-12-05, after warm-up. The server runs with flash
+attention and an 8-bit conversation cache, which reads a 17,000-token prompt about 5,000 tokens a
+second (2,000 without them) for about 7% slower writing; coding tools send long prompts, so this is
+the faster choice. Downloads arrive at about 60 MB/s whatever the source or number of connections
+(Cloud Run's network), so a 36 GB model takes about 10 minutes; Ollama's `nvfp4` builds do not run
+on Cloud Run's Linux GPUs.
 
 `qwen4-abliterated` is Qwen4 with its refusals edited out by a Hugging Face user (SC117); its card
 calls it a research release and measured no coding or tool-call quality. Hugging Face holds it as
