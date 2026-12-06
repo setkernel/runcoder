@@ -90,6 +90,10 @@ export function loadSettings() {
     open: get("OPEN", "auto"), // auto | none (print the command instead)
     tick: num("TICK", 30), // seconds between keep-alive checks
     monthlyCredit: num("MONTHLY_CREDIT", 0), // monthly Google Cloud credit to track; 0 = off
+    // The credit balance as read on Billing > Credits, and when (runcoder credit --left AMOUNT
+    // writes both). When set, it is used instead of MONTHLY_CREDIT: credits that stack and carry over.
+    creditLeft: get("CREDIT_LEFT", "") === "" ? null : num("CREDIT_LEFT", 0),
+    creditAt: get("CREDIT_AT", ""),
     currency: get("CURRENCY", "USD"), // the billing account's currency (setup detects it)
     freeTier: get("FREE_TIER", "1") !== "0", // off if other Cloud Run use on the account takes it
     allowPaid: get("ALLOW_PAID", "0") === "1", // lets a run without a keyboard go past the credit

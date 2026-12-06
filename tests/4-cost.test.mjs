@@ -1,7 +1,7 @@
 // Cost and credit from Google's billed time, price list and free tier (fake APIs).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sandbox, start, once, startGoogle, noService, calls, google, sleep } from "./helpers.mjs";
 
@@ -30,6 +30,29 @@ test("credit counts every Cloud Run service in the project, also one under an ea
   const c = (await once(ctx, ["credit"])).out;
   assert.match(c, /60\.0 min {2}CA\$1\.87 {2}\(service coder\)/);
   assert.match(c, /CA\$3\.74 billed by Cloud Run in this project/);
+});
+
+test("a saved balance: subtracts only what was billed after it was read", async () => {
+  // The fake bills one hour ending 10 minutes ago.
+  let ctx = sandbox("t20c", { billed: hour });
+  const before = new Date(Date.now() - 2 * 3600e3).toISOString();
+  let c = (await once(ctx, ["credit"], { RUNCODER_CREDIT_LEFT: "20", RUNCODER_CREDIT_AT: before })).out;
+  assert.match(c, /Credit left: about CA\$18\.13 \(CA\$20\.00 on Billing > Credits at .*, minus CA\$1\.87 billed by Cloud Run since/);
+  assert.doesNotMatch(c, /carry over/);
+
+  ctx = sandbox("t20d", { billed: hour });
+  c = (await once(ctx, ["credit", "--left", "9.5"])).out;
+  assert.match(c, /Saved: 9\.5 credit left at /);
+  assert.match(c, /Runs in the last 24 hours cost about 1\.87; if the page did not include them yet, save the balance minus that\./);
+  assert.match(c, /Credit left: about CA\$9\.50 \(CA\$9\.50 on Billing > Credits/);
+  assert.match(readFileSync(ctx.conf, "utf8"), /^RUNCODER_CREDIT_LEFT=9\.5$/m);
+  // The monthly figure no longer applies: a run sees the balance, not 14.24 minus this month.
+  const r = start(ctx);
+  assert.ok(await r.waitFor("Credit left: about CA$9.50", 30), r.out());
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  r.press("q");
+  await r.done();
+  assert.equal((await once(ctx, ["credit", "--left", "lots"])).code, 1);
 });
 
 test("credit used up: asks first, n stops, y goes ahead at the full rate", async () => {

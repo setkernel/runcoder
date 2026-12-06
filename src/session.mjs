@@ -2,7 +2,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync, linkSync, rmSync, statSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { paths, configExists, shapeProblem } from "./config.mjs";
+import { paths, configExists, shapeProblem, writeConfigFile } from "./config.mjs";
 import { serviceRegions, deleteEverything, activeInstances, preflight, deploy } from "./cloud.mjs";
 import * as cost from "./cost.mjs";
 import { Relay } from "./relay.mjs";
@@ -364,8 +364,22 @@ export async function cmdStatus(s) {
   if (cost.creditEnabled(c)) say(cost.creditLine(c));
 }
 
-export async function cmdCredit(s) {
+export async function cmdCredit(s, argv = []) {
   if (!s.project) die("No Google Cloud project is set. Run: runcoder setup");
+  if (argv[0] === "--left") {
+    // The balance as Billing > Credits shows it now: the sum of "Remaining value" of the credits.
+    const left = argv[1] ?? "";
+    if (!/^\d+(\.\d+)?$/.test(left)) die("Give the credit left as a number, like: runcoder credit --left 14.84");
+    s.creditLeft = Number(left);
+    s.creditAt = new Date().toISOString();
+    writeConfigFile({ RUNCODER_CREDIT_LEFT: left, RUNCODER_CREDIT_AT: s.creditAt });
+    say(`Saved: ${left} credit left at ${s.creditAt}. runcoder now subtracts what Cloud Run bills from here on.`);
+    const recent = (await cost.loadCost({ ...s, creditLeft: null })).sessions.filter((r) => Date.now() - r.start.getTime() < 86400e3);
+    if (recent.length) {
+      const sum = recent.reduce((a, r) => a + r.cost, 0);
+      say(`Billing > Credits can run up to a day behind. Runs in the last 24 hours cost about ${sum.toFixed(2)}; if the page did not include them yet, save the balance minus that.`);
+    }
+  } else if (argv.length) die(`Unknown option: ${argv[0]} (see: runcoder help)`);
   const c = await cost.loadCost(s);
   say(`Cloud Run runs in ${s.project} this billing month (${c.month}, Pacific time), as Google bills them:`);
   if (!c.sessions.length) say("  none yet");
@@ -381,7 +395,8 @@ export async function cmdCredit(s) {
   if (cost.creditEnabled(c)) {
     say(cost.creditLine(c));
     say("Billing > Credits in the Cloud console is exact but runs up to a day behind, and includes anything else on the billing account.");
-  } else say("Credit tracking is off (set RUNCODER_MONTHLY_CREDIT, or run: runcoder setup).");
+    if (!c.balance) say("If your credits stack up and carry over, save the balance it shows instead: runcoder credit --left AMOUNT");
+  } else say("Credit tracking is off (run: runcoder credit --left AMOUNT with the balance from Billing > Credits).");
 }
 
 export function cmdDown(s) {
