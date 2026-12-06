@@ -147,9 +147,8 @@ async function generate(s, prompt, maxTokens) {
   return res.json();
 }
 
-// Loads the model onto the GPU, then times a second answer: the first one includes the GPU's
-// one-time warm-up and reads far slower (3 tokens/s against about 48 for qwen3.8:27b-q8_0 on an
-// RTX PRO 6000).
+// Loads the model onto the GPU, then times a third answer: the first ones include the GPU's
+// one-time warm-up and read far slower (qwen4 on half an RTX PRO 6000: 23 and 63 tokens/s, then 155).
 export async function warmModel(s) {
   const t0 = Date.now();
   say("Loading the model onto the GPU (about a minute)...");
@@ -163,7 +162,8 @@ export async function warmModel(s) {
   if (first?.done !== true) die(`The model's test answer was not complete: ${JSON.stringify(first).slice(0, 200)}`);
   let second;
   try {
-    second = await generate(s, "Write a Python function that checks whether a number is prime.", 128);
+    await generate(s, "Write a Python function that checks whether a number is prime.", 128);
+    second = await generate(s, "Write a Python function that reverses a string.", 128);
   } catch (e) {
     die(`The model did not answer a second test request (${e.message}).`);
   }
