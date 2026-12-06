@@ -101,8 +101,9 @@ export function monthStart(now = new Date()) {
   return [new Date(Date.UTC(y, m - 1, 1, 8)), label];
 }
 
-// Billable seconds per run this month: [{region, start, seconds}], oldest first.
-async function billedRuns(s, start, end, token) {
+// Billable seconds per run since `start`: [{region, service, start, seconds, after}], oldest first;
+// `after` is the part billed after `since` (in five-minute steps).
+async function billedRuns(s, start, end, token, since = 0) {
   const filter = `metric.type="run.googleapis.com/container/billable_instance_time"`;
   const byRun = new Map();
   let pageToken = "";
@@ -120,11 +121,12 @@ async function billedRuns(s, start, end, token) {
       const region = ts.resource?.labels?.location || "?";
       const service = ts.resource?.labels?.service_name || "?";
       const key = `${region}/${service}/${ts.resource?.labels?.revision_name || "?"}`;
-      const run = byRun.get(key) || { region, service, revision: ts.resource?.labels?.revision_name || "", start: Infinity, seconds: 0 };
+      const run = byRun.get(key) || { region, service, revision: ts.resource?.labels?.revision_name || "", start: Infinity, seconds: 0, after: 0 };
       for (const p of ts.points || []) {
         const v = Number(p.value?.doubleValue ?? p.value?.int64Value ?? 0);
         if (!(v > 0)) continue;
         run.seconds += v;
+        if (Date.parse(p.interval.endTime) > since) run.after += v;
         run.start = Math.min(run.start, Date.parse(p.interval.endTime) - v * 1000);
       }
       byRun.set(key, run);
@@ -146,7 +148,9 @@ export async function loadCost(s, region = s.regions[0]) {
   try {
     symbol = new Intl.NumberFormat("en-US", { style: "currency", currency: s.currency }).formatToParts(0).find((p) => p.type === "currency").value;
   } catch {}
-  const c = { month, symbol, prices: source, pricesOk: !!list, usageOk: false, monthCost: 0, freeLeft: 0, gpuPerS: 0, cpumemPerS: 0, sessions: [], credit: s.monthlyCredit };
+  const balance = s.creditLeft !== null && s.creditLeft !== undefined;
+  const since = balance ? Date.parse(s.creditAt) || 0 : 0;
+  const c = { month, symbol, prices: source, pricesOk: !!list, usageOk: false, monthCost: 0, freeLeft: 0, gpuPerS: 0, cpumemPerS: 0, sessions: [], credit: balance ? s.creditLeft : s.monthlyCredit, balance, since, sinceCost: 0 };
   if (!list) {
     warn("Could not read Google's price list, so costs are unknown (details in the log).");
     return c;
@@ -162,16 +166,26 @@ export async function loadCost(s, region = s.regions[0]) {
   c.freeLeft = s.freeTier ? FREE_VCPU_SECONDS * tier1.cpu + FREE_GIB_SECONDS * tier1.mem : 0;
   try {
     if (!s.project) throw new Error("no project set");
-    for (const r of await billedRuns(s, start, new Date(), token)) {
+    // From the balance's date if that is earlier than this month; the free tier starts again each month.
+    const from = balance && since && since < start.getTime() ? new Date(since) : start;
+    if (Date.now() - from.getTime() > 42 * 86400e3) throw new Error("Cloud Monitoring keeps billed time for six weeks; the balance is older");
+    const freeTier = c.freeLeft;
+    let month0 = "";
+    for (const r of await billedRuns(s, from, new Date(), token, since)) {
+      const m = monthStart(new Date(r.start))[1];
+      if (m !== month0) [month0, c.freeLeft] = [m, freeTier];
       const p = rate(r.region);
       const sh = revisionShape(r.revision, s);
       const cm = r.seconds * cpumem(p, sh);
       const covered = Math.min(cm, c.freeLeft);
       c.freeLeft -= covered;
       const cost = r.seconds * p.gpu * sh.gpus + cm - covered;
+      c.sinceCost += r.seconds ? (cost * r.after) / r.seconds : 0;
+      if (m !== month) continue; // only this month's runs are listed
       c.monthCost += cost;
       c.sessions.push({ start: new Date(r.start), region: r.region, service: r.service, minutes: r.seconds / 60, cost, gpus: sh.gpus });
     }
+    if (month0 !== month) c.freeLeft = freeTier; // no run yet this month
     c.usageOk = true;
   } catch (e) {
     log(`cloud monitoring: ${e.message}`);
@@ -195,7 +209,9 @@ export function rateLine(c, seconds = 0) {
 }
 export const costKnown = (c) => c.pricesOk && c.usageOk;
 export const monthUsed = (c, seconds = 0) => round2(c.monthCost) + round2(sessionCost(c, seconds));
-export const creditLeft = (c, seconds = 0) => c.credit - monthUsed(c, seconds);
+// Used against the credit: this month's billed cost, or, with a balance, what was billed after it was read.
+export const creditUsed = (c, seconds = 0) => (c.balance ? round2(c.sinceCost) + round2(sessionCost(c, seconds)) : monthUsed(c, seconds));
+export const creditLeft = (c, seconds = 0) => c.credit - creditUsed(c, seconds);
 export function minutesLeft(c, seconds = 0) {
   const left = creditLeft(c, seconds);
   const free = Math.max(0, c.freeLeft - seconds * c.cpumemPerS);
@@ -203,10 +219,18 @@ export function minutesLeft(c, seconds = 0) {
   const t = left <= c.gpuPerS * fs ? left / c.gpuPerS : fs + (left - c.gpuPerS * fs) / (c.gpuPerS + c.cpumemPerS);
   return Math.max(0, Math.floor(t / 60));
 }
-export const creditEnabled = (c) => c.credit > 0;
+export const creditEnabled = (c) => c.balance || c.credit > 0;
 export const creditUsedUp = (c, seconds = 0) => creditEnabled(c) && costKnown(c) && creditLeft(c, seconds) <= 0;
+const day = (t) => new Date(t).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
 export function creditLine(c, seconds = 0) {
-  if (!costKnown(c)) return "Credit left this month: unknown (see the warning above). Check Billing > Credits in the Cloud console.";
+  if (!costKnown(c)) return `Credit left${c.balance ? "" : " this month"}: unknown (see the warning above). Check Billing > Credits in the Cloud console.`;
+  if (c.balance) {
+    const left = creditLeft(c, seconds);
+    const read = `${money(c, c.credit)} on Billing > Credits at ${day(c.since)}, minus ${money(c, creditUsed(c, seconds))} billed by Cloud Run since`;
+    const old = Date.now() - c.since > 31 * 86400e3 ? " New credits may have arrived since: read Billing > Credits again and run: runcoder credit --left AMOUNT" : "";
+    if (left > 0) return `Credit left: about ${money(c, left)} (${read}; about ${minutesLeft(c, seconds)} more GPU minutes).${old}`;
+    return `Credit looks USED UP: ${read}. Further use is charged to your card.${old}`;
+  }
   const used = money(c, monthUsed(c, seconds));
   const left = creditLeft(c, seconds);
   if (left > 0) {

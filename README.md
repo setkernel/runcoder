@@ -63,7 +63,7 @@ Other commands:
 | Command | What it does |
 | --- | --- |
 | `runcoder status` | Whether a runcoder server exists (so whether anything can bill), and the credit left. |
-| `runcoder credit` | This billing month's sessions with Google's billed minutes and cost. |
+| `runcoder credit` | This billing month's sessions with Google's billed minutes and cost. `--left AMOUNT` saves the balance from Billing > Credits. |
 | `runcoder down` | Delete the server without starting anything. Use it if a run was killed. |
 | `runcoder models`, `runcoder model NAME` | The models runcoder knows; pick one for the next session (see [Choosing a model and GPU](#choosing-a-model-and-gpu)). |
 | `runcoder help` | All commands and options. |
@@ -111,7 +111,15 @@ month, so the rate goes up once it is used. In December 2026 in Canadian dollars
 A monthly credit of CA$14.25 (Google AI Pro, in Canada) therefore buys about 4¾ billed hours a
 month, about 4 hours of coding once the download is counted. Google publishes no API for credit
 balances, so runcoder tracks the credit from the amount you give it and its own billed sessions;
-other spending on the same billing account uses the credit too. When the credit looks used up,
+other spending on the same billing account uses the credit too.
+
+Credits that stack up and carry over (Google Developer Program credits are granted monthly and
+each lasts about a year) are better tracked as a balance: add up "Remaining value" on Billing >
+Credits and run `runcoder credit --left 14.84`. runcoder then subtracts what Cloud Run bills from
+that moment on, instead of a monthly amount. That page runs up to a day behind, so read it a day
+after your last session (runcoder lists the last 24 hours' runs when you save it). When a new
+credit arrives, save the new balance; runcoder reminds you after a month. Cloud Monitoring keeps
+billed time for six weeks, so a balance older than that has to be read again. When the credit looks used up,
 runcoder asks before starting (and refuses without a keyboard unless `RUNCODER_ALLOW_PAID=1`).
 
 If the credit runs out during a session, runcoder pauses to ask, with a desktop notification,
@@ -203,6 +211,7 @@ the environment for one run (`RUNCODER_MAX_MINUTES=60 runcoder .`).
 | --- | --- | --- |
 | `RUNCODER_PROJECT` | (setup asks) | Google Cloud project |
 | `RUNCODER_MONTHLY_CREDIT` | `0` | Monthly credit to track; 0 turns tracking off |
+| `RUNCODER_CREDIT_LEFT`, `RUNCODER_CREDIT_AT` | none | Credit balance and when it was read (`runcoder credit --left` writes both); used instead of the monthly credit |
 | `RUNCODER_CURRENCY` | (setup reads it) | The billing account's currency |
 | `RUNCODER_REGIONS` | `us-central1 europe-west4` | Regions to try, in order |
 | `RUNCODER_MODEL` | `qwen3.8:27b-q8_0` | Any [Ollama](https://ollama.com/library) model that fits the GPU |

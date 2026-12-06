@@ -16,6 +16,7 @@ const HELP = `runcoder: a private open coding model on a Google Cloud Run GPU, f
                      -c continues the last one, -p shows the session picker, -n starts fresh.
   runcoder status    Whether a runcoder service exists (so whether anything can bill), and the credit left.
   runcoder credit    This billing month's runs with Google's billed minutes and cost, and the credit left.
+                     --left AMOUNT saves the balance Billing > Credits shows now (credits that carry over).
   runcoder down      Delete the service without starting anything (recovery).
   runcoder models    The models runcoder knows, their size and the GPU each needs.
   runcoder model NAME
@@ -67,7 +68,7 @@ try {
   const s = loadSettings();
   if (cmd === "setup") await cmdSetup(s, rest);
   else if (cmd === "status") await cmdStatus(s);
-  else if (cmd === "credit") await cmdCredit(s);
+  else if (cmd === "credit") await cmdCredit(s, rest);
   else if (cmd === "down") cmdDown(s);
   else if (cmd === "models") cmdModels(s);
   else if (cmd === "model") await cmdModel(s, rest);
