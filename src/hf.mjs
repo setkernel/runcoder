@@ -32,6 +32,9 @@ export async function hfFiles(model) {
     .sort((a, b) => a.path.localeCompare(b.path))
     .map((f) => ({ path: f.path, name: posix.basename(f.path), sha: f.lfs.oid, size: f.lfs.size ?? f.size }));
   if (!parts.length) throw new Error(`No ${ref.quant} GGUF files in https://huggingface.co/${ref.repo}`);
+  // The checksum goes into the server's start-up script unquoted; only a SHA-256 may.
+  const bad = parts.find((p) => !/^[0-9a-f]{64}$/.test(p.sha));
+  if (bad) throw new Error(`Hugging Face lists no SHA-256 for ${bad.path}`);
   return parts;
 }
 
