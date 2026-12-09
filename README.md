@@ -212,7 +212,8 @@ is fully private.
 ## Settings
 
 `runcoder setup` writes the config file. Any of these can go there as `KEY=value`, or be set in
-the environment for one run (`RUNCODER_MAX_MINUTES=60 runcoder .`).
+the environment for one run (`RUNCODER_MAX_MINUTES=60 runcoder .`). An empty value counts as not
+set, so the default applies.
 
 | Setting | Default | |
 | --- | --- | --- |

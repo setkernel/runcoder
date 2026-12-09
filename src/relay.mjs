@@ -23,6 +23,10 @@ export class Relay {
         this.lastUse = Date.now();
       }
       let done = false;
+      const up = http.request({ host: "127.0.0.1", port: this.target, method: req.method, path: req.url, headers: req.headers }, (answer) => {
+        res.writeHead(answer.statusCode, answer.headers);
+        answer.pipe(res);
+      });
       const finish = () => {
         if (done) return;
         done = true;
@@ -30,13 +34,13 @@ export class Relay {
           this.inFlight--;
           this.lastUse = Date.now();
         }
+        // Qwen Code went away before the answer ended (Esc cancels an answer): close the request to
+        // the server too, so it stops writing an answer nobody reads and is free for the next one.
+        if (!res.writableFinished) up.destroy();
       };
       res.on("close", finish);
-      const up = http.request({ host: "127.0.0.1", port: this.target, method: req.method, path: req.url, headers: req.headers }, (answer) => {
-        res.writeHead(answer.statusCode, answer.headers);
-        answer.pipe(res);
-      });
       up.on("error", () => {
+        if (res.destroyed) return; // closed by finish() above, or Qwen Code already gone
         if (!res.headersSent) res.writeHead(502);
         res.end();
       });

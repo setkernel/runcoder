@@ -64,7 +64,9 @@ export function writeConfigFile(values, file = paths.configFile) {
 
 export function loadSettings() {
   const file = readConfigFile();
-  const get = (k, d) => env[`RUNCODER_${k}`] ?? file[`RUNCODER_${k}`] ?? d;
+  // An empty value counts as not set: `RUNCODER_MAX_MINUTES=` must not read as 0.
+  const set = (v) => (v?.trim() ? v : undefined);
+  const get = (k, d) => set(env[`RUNCODER_${k}`]) ?? set(file[`RUNCODER_${k}`]) ?? d;
   const num = (k, d) => {
     const v = Number(get(k, d));
     if (!Number.isFinite(v)) throw new Error(`RUNCODER_${k} must be a number`);
