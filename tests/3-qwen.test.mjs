@@ -3,6 +3,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { sandbox, start, once, startGoogle, noService, touch, calls, sleep, ROOT, PORT } from "./helpers.mjs";
 import { startOllama } from "./fake/ollama.mjs";
@@ -144,6 +145,34 @@ test("in use at the time limit: extends by itself instead of stopping; stops onc
   assert.ok(await r.waitFor("shutting down", 60), r.out());
   await r.done();
   assert.ok(noService(ctx));
+});
+
+// Qwen Code cancels an answer (Esc) by closing its request. The server writes one answer at a time
+// (OLLAMA_NUM_PARALLEL=1), so a cancelled answer the relay kept open would hold up the next one.
+test("a request Qwen Code cancels is cancelled on the server too", async () => {
+  const { Relay } = await import("../src/relay.mjs");
+  let serverSawClose = false;
+  const model = createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    const timer = setInterval(() => res.write("data: token\n\n"), 50);
+    res.on("close", () => {
+      clearInterval(timer);
+      serverSawClose = true;
+    });
+  });
+  await new Promise((res) => model.listen(0, "127.0.0.1", res));
+  const relay = await new Relay(0, model.address().port).start();
+  const cancel = new AbortController();
+  const res = await fetch(`http://127.0.0.1:${relay.server.address().port}/v1/chat/completions`, { method: "POST", body: "{}", signal: cancel.signal });
+  await res.body.getReader().read(); // the answer has started
+  assert.equal(relay.inFlight, 1);
+  cancel.abort();
+  await sleep(1.5);
+  relay.close();
+  model.closeAllConnections();
+  model.close();
+  assert.ok(serverSawClose, "the server is still writing the cancelled answer");
+  assert.equal(relay.inFlight, 0);
 });
 
 test("unused: warns, use cancels the warning, then stops after the idle time", async () => {

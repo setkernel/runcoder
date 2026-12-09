@@ -87,6 +87,20 @@ test("the config file is data, never run; the environment overrides it", async (
   assert.match((await once(ctx2, ["status"], { RUNCODER_PROJECT: "from-env" })).out, /in from-env/);
 });
 
+// An empty value read as the number 0 would stop a session the moment its paid download finished.
+test("an empty setting counts as not set, so its default applies", async () => {
+  const ctx = sandbox("s7b");
+  appendFileSync(ctx.conf, "RUNCODER_MAX_MINUTES=\nRUNCODER_SERVICE=\n");
+  const r = start(ctx);
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  assert.ok(await r.waitFor("It stops by itself after 150 minutes", 10), r.out());
+  r.press("q");
+  assert.equal(await r.done(), 0, r.out());
+  assert.ok(r.has("Done: runcoder is deleted"), r.out());
+  assert.match(calls(ctx), /run deploy runcoder /);
+  assert.ok(noService(ctx));
+});
+
 // ---------------------------------------------------------------- choosing a model
 test("runcoder models lists them and marks the one set now", async () => {
   const ctx = sandbox("s9");
@@ -177,4 +191,17 @@ test("a split model whose parts Hugging Face does not list starts nothing", asyn
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /Could not list hf\.co\/SC117\/.* on Hugging Face: .*Nothing was started/);
   assert.doesNotMatch(calls(ctx), /run deploy/);
+});
+
+// The checksum goes into the server's start-up script, which runs as the project's service account.
+test("a part whose checksum is not a SHA-256 starts nothing", async () => {
+  const ctx = sandbox("s16");
+  const marker = join(ctx.dir, "ran");
+  google.hf["SC117/Qwen4-35B-A3B-abliterated-UD-GGUF/UD-Q4_K_XL"] = [part(1, "a".repeat(64), 24719106144), part(2, `x; touch ${marker}`, 11520258240)];
+  const r = await once(ctx, ["-n", ctx.work], { RUNCODER_MODEL: abliterated, RUNCODER_GPUS: "0.5" });
+  delete google.hf["SC117/Qwen4-35B-A3B-abliterated-UD-GGUF/UD-Q4_K_XL"];
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Could not list hf\.co\/SC117\/.* on Hugging Face: .*no SHA-256.*Nothing was started/);
+  assert.doesNotMatch(calls(ctx), /run deploy/);
+  assert.ok(noService(ctx));
 });
