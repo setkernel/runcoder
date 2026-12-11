@@ -2,7 +2,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync, linkSync, rmSync, statSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { paths, configExists, shapeProblem, writeConfigFile } from "./config.mjs";
+import { paths, configExists, settingsProblem, shapeProblem, writeConfigFile } from "./config.mjs";
 import { serviceRegions, deleteEverything, activeInstances, preflight, deploy } from "./cloud.mjs";
 import * as cost from "./cost.mjs";
 import { Relay } from "./relay.mjs";
@@ -282,7 +282,7 @@ export async function cmdUp(s, argv, quit) {
     die(`Folder not found: ${dir}`);
   }
   if (!configExists() && !s.project) die("runcoder is not set up yet. Run: runcoder setup");
-  const problem = shapeProblem(s);
+  const problem = settingsProblem(s) || shapeProblem(s);
   if (problem) die(`${problem} Nothing was started.`);
   state.s = s;
   startKeyboard(s.interactive);

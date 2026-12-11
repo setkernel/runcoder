@@ -83,8 +83,22 @@ Something that bills by the second must never be left running. runcoder deletes 
   stops you: it adds the 60 minutes by itself and says so. `RUNCODER_EXTEND_MINUTES=0` makes the
   limit hard;
 - the monthly credit runs out during the session and you don't press y to go on (see [Cost](#cost));
-- the model is lost and does not come back after three tries;
+- the model is lost and its new download is not done within 45 minutes
+  (`RUNCODER_PULL_TIMEOUT_MINUTES`; see below);
+- the tunnel stops and does not come back within about two minutes;
+- a setting is out of its range (checked before anything starts; the message names the setting
+  and its range);
 - anything goes wrong during start-up.
+
+Every 30 seconds (`RUNCODER_TICK`) runcoder checks the model through the tunnel, and reopens the
+tunnel if it stopped. One failed check is not enough: it tries three times, 5 seconds apart. Then:
+
+- if the server answers but no longer has the model (Cloud Run restarted it, for example after
+  this computer slept), runcoder downloads the model again, notifies you, and carries on once it is
+  loaded. The server bills during that download, as it did during the first;
+- if the server does not answer, runcoder says so and checks again at the next tick. It does not
+  delete the server for that by itself, so a short outage does not end your session; the idle and
+  time limits above still apply.
 
 The delete is retried five times. If it still cannot confirm the server is gone, it says so in
 capitals and tells you to run `runcoder down`. The server has `--max-instances=1` and
@@ -231,13 +245,20 @@ set, so the default applies.
 | `RUNCODER_EXTEND_MINUTES` | `60` | What e adds at the limit warning; `0` turns extending off |
 | `RUNCODER_QWEN_IDLE_MINUTES` | `15` | Shut down this long after Qwen Code closes |
 | `RUNCODER_IDLE_MINUTES` | `30` | Shut down after this long without a request from Qwen Code; `0` turns it off |
-| `RUNCODER_PORT` | `11435` | Local relay Qwen Code talks to; the tunnel uses the port above it |
+| `RUNCODER_PULL_TIMEOUT_MINUTES` | `45` | Shut down if the model's download is not done within this long |
+| `RUNCODER_TICK` | `30` | Seconds between checks on the server and the timers |
+| `RUNCODER_PORT` | `11435` | Local relay Qwen Code talks to (1 to 65534); the tunnel uses the port above it |
 | `RUNCODER_OPEN` | `auto` | `none` prints the Qwen Code command instead of opening a window |
 | `RUNCODER_FREE_TIER` | `1` | `0` if the Cloud Run free tier is used elsewhere |
 | `RUNCODER_ALLOW_PAID` | `0` | `1` lets a run without a keyboard go past the credit |
 | `RUNCODER_CREDIT_ANSWER_MINUTES` | `5` | Time to answer when the credit runs out mid-session |
 | `RUNCODER_SERVICE` | `runcoder` | Cloud Run service name |
 | `RUNCODER_IMAGE` | `ollama/ollama:0.40.19` | Server image |
+| `RUNCODER_CONFIG` | the config file under "Where things are" | Another config file to read; set it in the environment |
+
+runcoder checks the settings before it starts anything: minutes 0 or more, `RUNCODER_TICK` above
+0, `RUNCODER_CONTEXT` a whole number above 0, `RUNCODER_GPU` one of the two types above, and at
+least one region. `runcoder down` works whatever they say.
 
 Where things are:
 
