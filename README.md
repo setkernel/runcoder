@@ -64,7 +64,7 @@ Other commands:
 | --- | --- |
 | `runcoder status` | Whether a runcoder server exists (so whether anything can bill), and the credit left. |
 | `runcoder credit` | This billing month's sessions with Google's billed minutes and cost. `--left AMOUNT` saves the balance from Billing > Credits. |
-| `runcoder down` | Delete the server without starting anything. Use it if a run was killed. |
+| `runcoder down` | Delete the server, in whatever Cloud Run region it is, without starting anything. Use it if a run was killed. |
 | `runcoder models`, `runcoder model NAME` | The models runcoder knows; pick one for the next session (see [Choosing a model and GPU](#choosing-a-model-and-gpu)). |
 | `runcoder help` | All commands and options. |
 
@@ -86,6 +86,8 @@ Something that bills by the second must never be left running. runcoder deletes 
 - the model is lost and its new download is not done within 45 minutes
   (`RUNCODER_PULL_TIMEOUT_MINUTES`; see below);
 - the tunnel stops and does not come back within about two minutes;
+- the server was deleted elsewhere (`runcoder down` in another window, or the Cloud console): the
+  session says so and ends;
 - a setting is out of its range (checked before anything starts; the message names the setting
   and its range);
 - anything goes wrong during start-up.
@@ -114,7 +116,9 @@ runcoder reads two things from Google, so its numbers match your bill rather tha
   project, per session (all of it uses the credit, also runs under another `RUNCODER_SERVICE`; a
   service runcoder did not make is counted at runcoder's full-GPU size, so keep the project for
   runcoder);
-- **prices**: the Cloud Billing price list, in your billing account's currency.
+- **prices**: the Cloud Billing price list, in your billing account's currency. Each run is priced
+  at its own region's prices; a run in a region the list has no price for shows as "price
+  unknown" in `runcoder credit` and is left out of the totals.
 
 The default server (an NVIDIA RTX PRO 6000 GPU with 20 vCPU and 80 GiB) is billed for the GPU,
 the CPU and the memory. Cloud Run's free tier (240,000 vCPU-seconds and 450,000 GiB-seconds a

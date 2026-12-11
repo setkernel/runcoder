@@ -35,16 +35,38 @@ export async function apiEnabled(s, api) {
   return r.code === 0 && r.stdout.includes(api);
 }
 
-// The regions where the service exists. Throws if Cloud Run cannot be listed, so a network or
-// login problem is never mistaken for "nothing is running".
+// Whether the service exists in one region. Throws if Cloud Run cannot be listed there.
+async function existsIn(s, region) {
+  const r = await gcloud(s, ["run", "services", "list", `--region=${region}`, "--format=value(metadata.name)"]);
+  if (r.code !== 0) throw new Error(`could not list Cloud Run services in ${region}`);
+  return r.stdout.split(/\r?\n/).some((l) => l.trim() === s.service);
+}
+
+// The regions where the service exists, in any Cloud Run region: a run under other
+// RUNCODER_REGIONS may have left one anywhere. With no --region gcloud lists every region; gcloud's
+// own run/region setting would narrow that to one, so RUNCODER_REGIONS are also listed one by one.
+// Throws if Cloud Run cannot be listed, so a network or login problem is never mistaken for
+// "nothing is running".
 export async function serviceRegions(s) {
-  const found = [];
-  for (const region of s.regions) {
-    const r = await gcloud(s, ["run", "services", "list", `--region=${region}`, "--format=value(metadata.name)"]);
-    if (r.code !== 0) throw new Error(`could not list Cloud Run services in ${region}`);
-    if (r.stdout.split(/\r?\n/).some((l) => l.trim() === s.service)) found.push(region);
+  const found = new Set();
+  for (const region of s.regions) if (await existsIn(s, region)) found.add(region);
+  const all = await gcloud(s, ["run", "services", "list", "--format=value(metadata.name,region)"]);
+  if (all.code !== 0) throw new Error("could not list Cloud Run services in every region");
+  for (const l of all.stdout.split(/\r?\n/)) {
+    const [name, region] = l.trim().split(/\s+/);
+    if (name === s.service && region) found.add(region);
   }
-  return found;
+  return [...found];
+}
+
+// False once the service is gone from the region it runs in (deleted by `runcoder down` or in the
+// Cloud console); true while it exists or when that cannot be told.
+export async function serviceStillThere(s, region) {
+  try {
+    return await existsIn(s, region);
+  } catch {
+    return true;
+  }
 }
 
 // Deletes the service in every region and confirms it is gone. Returns false if that cannot be confirmed.
@@ -89,8 +111,11 @@ export async function activeInstances(s) {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(20000),
     });
+    if (!res.ok) return "unknown";
     const body = await res.json();
-    return String(body.timeSeries?.[0]?.points?.[0]?.value?.int64Value ?? 0);
+    // One series per revision and region; each one's newest point comes first.
+    const count = (body.timeSeries || []).reduce((n, ts) => n + Number(ts.points?.[0]?.value?.int64Value ?? 0), 0);
+    return String(count);
   } catch {
     return "unknown";
   }
