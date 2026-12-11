@@ -87,6 +87,9 @@ export function loadSettings() {
     cpu: num("CPU", get("GPUS", "1") === "0.5" ? 10 : 20), // vCPU; Cloud Run ties the memory range to it
     memory: get("MEMORY", get("GPUS", "1") === "0.5" ? "40Gi" : "80Gi"),
     image: get("IMAGE", "ollama/ollama:0.40.19"),
+    // The identity the server runs as: an account with no roles (runcoder setup makes it), so the
+    // model server can reach nothing else in the project. Unset: the project's default account.
+    serviceAccount: get("SERVICE_ACCOUNT", ""),
     port: num("PORT", 11435), // local end of the private tunnel
     maxMinutes: num("MAX_MINUTES", 150), // hard stop for one session
     extendMinutes: num("EXTEND_MINUTES", 60), // e at the 10-minute warning adds this much; 0 = off

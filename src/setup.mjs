@@ -3,7 +3,7 @@
 //   runcoder setup [--project ID] [--credit AMOUNT] [--yes]
 
 import { writeConfigFile, paths } from "./config.mjs";
-import { gcloud, gcloudInstalled, account, apiEnabled } from "./cloud.mjs";
+import { gcloud, gcloudInstalled, account, apiEnabled, serverAccount, ensureServerAccount } from "./cloud.mjs";
 import { run } from "./proc.mjs";
 import * as cost from "./cost.mjs";
 import { say, die, confirm, line, startKeyboard, isInteractive } from "./ui.mjs";
@@ -63,17 +63,32 @@ export async function cmdSetup(s, argv) {
   if (!/^[A-Z]{3}$/.test(currency)) currency = (await line("Could not read the billing account's currency. Its three-letter code [USD]:", "USD")).toUpperCase();
   say(`  billing: on, in ${currency}`);
 
-  // APIs
+  // APIs, and the server's own service account (IAM makes it). One question covers both.
   const missing = [];
-  for (const api of ["run.googleapis.com", "monitoring.googleapis.com"]) if (!(await apiEnabled(p, api))) missing.push(api);
-  if (!missing.length) say("  Cloud Run and Cloud Monitoring APIs: on");
-  else {
-    say(`These APIs are off in ${project}: ${missing.join(" ")}. Turning them on costs nothing by itself.`);
-    if (opt.yes || (await confirm("Turn them on now?"))) {
-      if ((await gcloud(p, ["services", "enable", ...missing])).code !== 0) die(`Could not turn on: ${missing.join(" ")}`);
-      say(`  turned on: ${missing.join(" ")}`);
-    } else die(`runcoder needs ${missing.join(" ")}. Turn them on and run runcoder setup again.`);
+  for (const api of ["run.googleapis.com", "monitoring.googleapis.com", "iam.googleapis.com"]) if (!(await apiEnabled(p, api))) missing.push(api);
+  const serverEmail = serverAccount(project);
+  const accountExists = !missing.includes("iam.googleapis.com") && (await gcloud(p, ["iam", "service-accounts", "describe", serverEmail, "--format=value(email)"])).code === 0;
+  if (!missing.length) say("  Cloud Run, Cloud Monitoring and IAM APIs: on");
+  if (accountExists) say(`  server's service account: ${serverEmail}`);
+  let makeAccount = false;
+  if (missing.length || !accountExists) {
+    if (missing.length) say(`These APIs are off in ${project}: ${missing.join(" ")}. Turning them on costs nothing by itself.`);
+    if (!accountExists) {
+      say(`The GPU server will run as its own service account, ${serverEmail}, with no roles: it can reach nothing else in`);
+      say(`your project. runcoder ${missing.length ? "also creates it" : "creates it now"}; it costs nothing.`);
+    }
+    if (opt.yes || (await confirm(missing.length ? "Turn them on now?" : "Create it now?"))) {
+      if (missing.length) {
+        if ((await gcloud(p, ["services", "enable", ...missing])).code !== 0) die(`Could not turn on: ${missing.join(" ")}`);
+        say(`  turned on: ${missing.join(" ")}`);
+      }
+      makeAccount = !accountExists;
+    } else if (missing.length) die(`runcoder needs ${missing.join(" ")}. Turn them on and run runcoder setup again.`);
+    else say("Not created. The server runs as the project's default service account until you run runcoder setup again.");
   }
+  // Saved empty when there is none, so an account from another project's setup is not kept.
+  const serviceAccount = accountExists ? serverEmail : makeAccount ? await ensureServerAccount(p) : "";
+  if (makeAccount && serviceAccount) say(`  created ${serviceAccount}, with no roles`);
 
   // Credit
   let credit = opt.credit;
@@ -84,7 +99,7 @@ export async function cmdSetup(s, argv) {
   }
   if (!/^\d+(\.\d+)?$/.test(credit)) die("The credit must be a number, like 14.25.");
 
-  writeConfigFile({ RUNCODER_PROJECT: project, RUNCODER_CURRENCY: currency, RUNCODER_MONTHLY_CREDIT: credit });
+  writeConfigFile({ RUNCODER_PROJECT: project, RUNCODER_CURRENCY: currency, RUNCODER_MONTHLY_CREDIT: credit, RUNCODER_SERVICE_ACCOUNT: serviceAccount });
   say(`Saved settings to ${paths.configFile}`);
   const c = await cost.loadCost({ ...p, currency, monthlyCredit: Number(credit) });
   say(`Ready. A GPU session bills ${cost.rateLine(c)}.`);

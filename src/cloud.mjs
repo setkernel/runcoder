@@ -121,6 +121,25 @@ export async function activeInstances(s) {
   }
 }
 
+// The service account runcoder setup makes for the server: no roles, so the model server (and
+// anything a model download could run on it) can reach nothing else in the project.
+export const SERVER_ACCOUNT = "runcoder-server";
+export const serverAccount = (project) => `${SERVER_ACCOUNT}@${project}.iam.gserviceaccount.com`;
+
+// Makes the server's service account if it does not exist. Returns its email, or "" with the
+// reason said.
+export async function ensureServerAccount(s) {
+  const email = serverAccount(s.project);
+  if ((await gcloud(s, ["iam", "service-accounts", "describe", email, "--format=value(email)"])).code === 0) return email;
+  const r = await gcloud(s, ["iam", "service-accounts", "create", SERVER_ACCOUNT, "--display-name=runcoder GPU server (no roles)"]);
+  if (r.code === 0) return email;
+  const err = r.stderr.split(/\r?\n/).filter((l) => l.includes("ERROR")).pop() || r.stderr.trim().split(/\r?\n/).pop() || "";
+  warn(`Could not create the service account ${email}: ${err.slice(0, 300)}`);
+  say(`  Creating it needs the Service Account Admin role (roles/iam.serviceAccountAdmin) or Owner on ${s.project}, and the IAM API (iam.googleapis.com) on.`);
+  say("  Until then the server runs as the project's default service account. Run runcoder setup again once your login has that role.");
+  return "";
+}
+
 export async function preflight(s) {
   if (!s.project) die("No Google Cloud project is set. Run: runcoder setup");
   if (!(await gcloudInstalled())) die("gcloud (the Google Cloud CLI) is not installed: https://cloud.google.com/sdk/docs/install");
@@ -148,6 +167,9 @@ export async function deploy(s, onAttempt, aborted = () => false) {
     say(`${built.name}: ${parts.length} part(s) from Hugging Face, built on the server.`);
     start = `echo ${Buffer.from(importScript(s, built, parts)).toString("base64")} | base64 -d | bash`;
   }
+  if (!s.serviceAccount) {
+    warn(`The server runs as the project's default service account, which often has broad roles in ${s.project}. Run runcoder setup again to give it its own account with no roles (${serverAccount(s.project)}).`);
+  }
   for (const region of regions) {
     if (aborted()) return null;
     say(`Starting the GPU server in ${region} (takes 1-2 minutes)...`);
@@ -160,6 +182,7 @@ export async function deploy(s, onAttempt, aborted = () => false) {
       `--revision-suffix=${revisionSuffix(s)}`,
       "--no-cpu-throttling", "--min-instances=0", "--max-instances=1", "--concurrency=4", "--timeout=3600",
       "--no-allow-unauthenticated", "--labels=managed-by=runcoder",
+      ...(s.serviceAccount ? [`--service-account=${s.serviceAccount}`] : []),
       // Flash attention and an 8-bit conversation cache: measured on half an RTX PRO 6000 with
       // qwen4 (2026-12-05), a 17,000-token prompt is read 2.5 times faster (5,174 against 2,056
       // tokens/s) for about 7% slower writing (144 against 155 tokens/s). Coding tools send long prompts.

@@ -31,8 +31,13 @@ install script for `@qwen-code/audio-capture`, Qwen Code's voice input; runcoder
 
 `runcoder setup` checks Node.js and gcloud, offers `gcloud auth login` if you are not logged in,
 lists your projects to pick one, checks that billing is on and reads its currency, and asks
-before turning on the two APIs it uses (Cloud Run and Cloud Monitoring; turning them on costs
-nothing). It then asks for your monthly credit, if you have one, and prints the hourly rate.
+before turning on the three APIs it uses (Cloud Run, Cloud Monitoring, and IAM for the service
+account below; turning them on costs nothing). In the same question it offers to create
+`runcoder-server@PROJECT.iam.gserviceaccount.com`, a service account with no roles that the GPU
+server runs as, so the model server can reach nothing else in your project; it saves that in the
+config file. Creating it needs the Service Account Admin role or Owner; without it, setup says so
+and the server runs as the project's default service account. It then asks for your monthly
+credit, if you have one, and prints the hourly rate.
 Without a keyboard: `runcoder setup --project my-project --credit 14.25 --yes`.
 
 ## Use
@@ -215,7 +220,10 @@ size into the Cloud Run revision name.
 
 Your code and prompts go from Qwen Code through the tunnel (`gcloud run services proxy`, which
 signs each request with your gcloud login) to the model on your own Cloud Run service. The
-service refuses requests without your login (`--no-allow-unauthenticated`). Cloud Run's request
+service refuses requests without your login (`--no-allow-unauthenticated`), and runs as its own
+service account with no roles, so it cannot reach anything else in your project. The relay on
+this computer answers only requests addressed to `127.0.0.1` or `localhost` on its port, so a web
+page cannot use it under another name. Cloud Run's request
 log records each request's time, path and size, not its contents. Nothing goes to setkernel or
 any other third party, and the server, the downloaded model and its memory are deleted at the end
 of each session. Qwen Code's own usage statistics, telemetry and update check are off.
@@ -257,6 +265,7 @@ set, so the default applies.
 | `RUNCODER_ALLOW_PAID` | `0` | `1` lets a run without a keyboard go past the credit |
 | `RUNCODER_CREDIT_ANSWER_MINUTES` | `5` | Time to answer when the credit runs out mid-session |
 | `RUNCODER_SERVICE` | `runcoder` | Cloud Run service name |
+| `RUNCODER_SERVICE_ACCOUNT` | (setup creates it) | The service account the server runs as; empty runs it as the project's default one |
 | `RUNCODER_IMAGE` | `ollama/ollama:0.40.19` | Server image |
 | `RUNCODER_CONFIG` | the config file under "Where things are" | Another config file to read; set it in the environment |
 
