@@ -75,7 +75,7 @@ export async function cmdSetup(s, argv) {
     if (missing.length) say(`These APIs are off in ${project}: ${missing.join(" ")}. Turning them on costs nothing by itself.`);
     if (!accountExists) {
       say(`The GPU server will run as its own service account, ${serverEmail}, with no roles: it can reach nothing else in`);
-      say(`your project. runcoder ${missing.length ? "also creates it" : "creates it now"}; it costs nothing.`);
+      say(`your project. It costs nothing.${missing.length ? " Yes to the question below creates it too." : ""}`);
     }
     if (opt.yes || (await confirm(missing.length ? "Turn them on now?" : "Create it now?"))) {
       if (missing.length) {
