@@ -173,13 +173,18 @@ export async function warmModel(s) {
   } else say(`Model is ready after ${secs}s.`);
 }
 
-// Keeps this computer from sleeping while runcoder runs. Returns the helper process, if any.
+// Keeps this computer from sleeping while runcoder runs. Returns the helper process, if any. Each
+// helper ends by itself once runcoder has ended, however it ended (also kill -9): caffeinate -w
+// and the PowerShell loop watch runcoder's process ID, and so does the loop systemd-inhibit runs.
 export async function keepAwake() {
   if (process.platform === "darwin") return start("caffeinate", ["-i", "-w", String(process.pid)]);
   if (process.platform === "win32") {
     const ps = `$t=Add-Type -PassThru -Name P -Namespace W -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; while(Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue){ [void]$t::SetThreadExecutionState(0x80000001); Start-Sleep 30 }`;
     return start("powershell.exe", ["-NoProfile", "-Command", ps]);
   }
-  if (await has("systemd-inhibit")) return start("systemd-inhibit", ["--what=idle:sleep", "--who=runcoder", "--why=GPU session running", "sleep", "86400"]);
+  if (await has("systemd-inhibit")) {
+    const watch = 'while kill -0 "$1" 2>/dev/null; do sleep 5; done';
+    return start("systemd-inhibit", ["--what=idle:sleep", "--who=runcoder", "--why=GPU session running", "sh", "-c", watch, "sh", String(process.pid)]);
+  }
   return null;
 }
