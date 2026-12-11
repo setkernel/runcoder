@@ -7,6 +7,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { sandbox, start, once, startGoogle, noService, touch, fake, setReady, calls, killLeftovers, sleep, PORT, ROOT, windows } from "./helpers.mjs";
 import { startOllama } from "./fake/ollama.mjs";
+import { readFileSync } from "node:fs";
+import { google } from "./helpers.mjs";
+import { alive } from "../src/proc.mjs";
 
 let server;
 before(async () => (server = await startGoogle()));
@@ -170,4 +173,56 @@ test("killed outright: the next run closes the old tunnel and deletes the old se
   assert.equal(await next.done(), 0, next.out());
   assert.ok(noService(ctx));
   killLeftovers(ctx);
+});
+
+// The keep-awake helpers are stubs (tests/fake/bin) that hold nothing but last as long as the real
+// ones would: systemd-inhibit as long as the command it runs, caffeinate -w until runcoder ends.
+test("killed outright: the keep-awake helper ends too", { skip: windows && "kill -9 differs on Windows" }, async () => {
+  const ctx = sandbox("b33-awake");
+  const r = start(ctx);
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  const helper = Number(readFileSync(fake(ctx, "awake.pid"), "utf8"));
+  assert.ok(alive(helper), "no keep-awake helper is running");
+  r.child.kill("SIGKILL");
+  await r.exit;
+  let gone = false;
+  for (let i = 0; i < 40 && !gone; i++) {
+    await sleep(0.5);
+    gone = !alive(helper);
+  }
+  if (!gone) process.kill(helper);
+  killLeftovers(ctx);
+  await once(ctx, ["down"]);
+  assert.ok(gone, "the keep-awake helper outlived the killed run by 20 seconds");
+});
+
+test("status and down find the service in a region outside RUNCODER_REGIONS", async () => {
+  const ctx = sandbox("b33-region");
+  touch(ctx, "svc-asia-southeast1");
+  assert.match((await once(ctx, ["status"])).out, /runcoder exists in: asia-southeast1\./);
+  const down = await once(ctx, ["down"]);
+  assert.match(down.out, /Deleting runcoder in asia-southeast1/);
+  assert.match(down.out, /Done: runcoder is deleted/);
+  assert.ok(!existsSync(fake(ctx, "svc-asia-southeast1")));
+});
+
+test("status counts the active instances of every series", async () => {
+  const ctx = sandbox("b33-active");
+  touch(ctx, "svc-us-central1");
+  google.active = [["us-central1", 1], ["asia-southeast1", 1]];
+  const out = (await once(ctx, ["status"])).out;
+  google.active = [];
+  assert.match(out, /Active instances now: 2\./);
+});
+
+test("a session whose service runcoder down deleted says so and ends", async () => {
+  const ctx = sandbox("b33-deleted");
+  const r = start(ctx);
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  assert.match((await once(ctx, ["down"])).out, /Done: runcoder is deleted/);
+  assert.ok(await r.waitFor("no longer exists", 30), r.out());
+  assert.equal(await r.done(60), 0, r.out());
+  assert.ok(r.has("Done: runcoder is deleted"), r.out());
+  assert.ok(noService(ctx));
+  assert.ok(!existsSync(join(ctx.state, "lock")));
 });

@@ -4,7 +4,11 @@
 //   apioff-<api>          that API is off                 nobilling            billing is off
 //   ready_after           seconds before the fake model is ready (read by the fake tunnel)
 //   deploy_seconds        how long a deploy takes (1 by default); the service exists once it ends
+//   sa                    runcoder-server exists           nosa                 creating it is refused
+// `run services list` with no --region lists every region; the fake tunnel stops answering once
+// its service is deleted.
 import { appendFileSync, existsSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { startOllama } from "./ollama.mjs";
 
@@ -39,6 +43,7 @@ else if (cmd === "services list") {
 } else if (cmd.startsWith("services enable")) for (const api of words.slice(2)) rmSync(join(F, `apioff-${api}`), { force: true });
 else if (cmd === "run services list") {
   if (has("listfail")) fail("ERROR: network");
+  if (!region) for (const f of readdirSync(F)) if (f.startsWith("svc-")) out(`${service}\t${f.slice(4)}\n`);
   if (has(`svc-${region}`)) out(`${service}\n`);
 } else if (cmd.startsWith("run deploy")) {
   const seconds = Number(has("deploy_seconds") ? readFileSync(join(F, "deploy_seconds"), "utf8") : 1);
@@ -52,8 +57,16 @@ else if (cmd === "run services list") {
 } else if (cmd.startsWith("run services proxy")) {
   // The fake tunnel: a fake Ollama on the local port, in this process, so its command line reads
   // "... run services proxy <service> ..." like the real one.
+  process.env.FAKE_SERVICE_FILE = join(F, `svc-${region}`);
   const readyAfter = Number(has("ready_after") ? readFileSync(join(F, "ready_after"), "utf8") : 4);
   await startOllama({ port: Number(flag("port")), model: process.env.RUNCODER_MODEL || "qwen3.8:27b-q8_0", readyAfter, emptyFile: join(F, "empty"), logFile: join(F, "mock.log") }).catch((e) => fail(`ERROR: ${e.message}`));
 } else if (cmd.startsWith("run services logs read")) {
   out("2026-12-02 07:15:20 pulling 30e51a7cb1cf:  54% ▕██   ▏  16 GB/ 30 GB   59 MB/s  4m01s\x1b[K\x1b[?25hpulling manifest\n");
+} else if (cmd.startsWith("iam service-accounts describe")) {
+  if (!has("sa")) fail("ERROR: (gcloud.iam.service-accounts.describe) NOT_FOUND: Unknown service account");
+  out(`${words[3]}\n`);
+} else if (cmd.startsWith("iam service-accounts create")) {
+  if (has("nosa")) fail("ERROR: (gcloud.iam.service-accounts.create) PERMISSION_DENIED: Permission 'iam.serviceAccounts.create' denied on resource");
+  writeFileSync(join(F, "sa"), "");
+  out("Created service account\n");
 } else fail(`fake gcloud: unhandled: ${cmd}`, 2);

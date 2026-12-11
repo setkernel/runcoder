@@ -205,3 +205,46 @@ test("a part whose checksum is not a SHA-256 starts nothing", async () => {
   assert.doesNotMatch(calls(ctx), /run deploy/);
   assert.ok(noService(ctx));
 });
+
+// ---------------------------------------------------------------- the server's service account
+const serverAccount = "runcoder-server@test-project.iam.gserviceaccount.com";
+
+test("setup gives the server its own service account with no roles, and a run uses it", async () => {
+  const ctx = sandbox("b33-sa", { config: false });
+  const s = await once(ctx, ["setup", "--project", "test-project", "--credit", "0", "--yes"]);
+  assert.equal(s.code, 0, s.out);
+  assert.match(calls(ctx), /iam service-accounts create runcoder-server /);
+  assert.doesNotMatch(calls(ctx), /add-iam-policy-binding|roles\//); // it is given no roles
+  assert.match(conf(ctx), new RegExp(`^RUNCODER_SERVICE_ACCOUNT=${serverAccount.replace(/\./g, "\\.")}$`, "m"));
+  // a second setup finds it and does not create another
+  assert.equal((await once(ctx, ["setup", "--project", "test-project", "--credit", "0", "--yes"])).code, 0);
+  assert.equal(calls(ctx).match(/iam service-accounts create/g).length, 1);
+  const r = start(ctx);
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  r.press("q");
+  assert.equal(await r.done(), 0, r.out());
+  assert.ok(noService(ctx));
+  assert.match(calls(ctx), new RegExp(`run deploy .* --service-account=${serverAccount.replace(/\./g, "\\.")} `));
+  assert.ok(!r.has("default service account"), r.out());
+});
+
+test("a login that cannot create the service account is told what is missing", async () => {
+  const ctx = sandbox("b33-nosa", { config: false, touch: ["nosa"] });
+  const r = await once(ctx, ["setup", "--project", "test-project", "--credit", "0", "--yes"]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Could not create the service account runcoder-server@test-project\.iam\.gserviceaccount\.com: .*PERMISSION_DENIED/);
+  assert.match(r.out, /roles\/iam\.serviceAccountAdmin/);
+  assert.match(conf(ctx), /^RUNCODER_SERVICE_ACCOUNT=$/m);
+});
+
+test("a run set up before the service account says how to add it and still works", async () => {
+  const ctx = sandbox("b33-oldsetup");
+  const r = start(ctx);
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  assert.ok(r.has("runs as the project's default service account"), r.out());
+  assert.ok(r.has("Run runcoder setup again"), r.out());
+  r.press("q");
+  assert.equal(await r.done(), 0, r.out());
+  assert.ok(noService(ctx));
+  assert.doesNotMatch(calls(ctx), /--service-account/);
+});

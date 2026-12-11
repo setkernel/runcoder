@@ -46,7 +46,15 @@ export async function startGoogle() {
       for (const region of ["us-central1", "europe-west4"])
         for (const [name, nanos] of Object.entries(PRICES))
           skus.push({ description: `${name} in ${region}`, pricingInfo: [{ pricingExpression: { tieredRates: [{ startUsageAmount: 0, unitPrice: { units: "0", nanos } }] } }] });
+      // A region outside the default RUNCODER_REGIONS, at twice the price.
+      for (const [name, nanos] of Object.entries(PRICES))
+        skus.push({ description: `${name} in asia-southeast1`, pricingInfo: [{ pricingExpression: { tieredRates: [{ startUsageAmount: 0, unitPrice: { units: "0", nanos: 2 * nanos } }] } }] });
       return json({ skus });
+    }
+    // Active instances (runcoder status): one series per [region, count] in google.active.
+    if (path.endsWith("/timeSeries") && decodeURIComponent(req.url).includes("instance_count")) {
+      const timeSeries = (google.active || []).map(([region, n]) => ({ resource: { labels: { location: region } }, points: [{ value: { int64Value: String(n) } }] }));
+      return json(timeSeries.length ? { timeSeries } : {});
     }
     if (path.endsWith("/timeSeries")) {
       const end = new Date(Date.now() - 600e3).toISOString();

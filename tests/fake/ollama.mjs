@@ -15,6 +15,8 @@ export function startOllama({ port, model, readyAfter = 0, emptyFile = "", logFi
         res.writeHead(code, { "Content-Type": "application/json" });
         res.end(JSON.stringify(o));
       };
+      // As the fake tunnel (tests/fake/gcloud.mjs): its Cloud Run service has been deleted.
+      if (process.env.FAKE_SERVICE_FILE && !existsSync(process.env.FAKE_SERVICE_FILE)) return json({ error: "service not found" }, 404);
       if (req.url.startsWith("/api/tags")) return json({ models: ready ? [{ name: model }] : [] });
       if (req.url.startsWith("/v1/models")) return json({ object: "list", data: ready ? [{ id: model, object: "model" }] : [] });
       if (req.url.startsWith("/api/generate")) return json({ model, response: "ok", done: true, eval_count: 48, eval_duration: 800000000 });
