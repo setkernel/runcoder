@@ -35,16 +35,38 @@ export async function apiEnabled(s, api) {
   return r.code === 0 && r.stdout.includes(api);
 }
 
-// The regions where the service exists. Throws if Cloud Run cannot be listed, so a network or
-// login problem is never mistaken for "nothing is running".
+// Whether the service exists in one region. Throws if Cloud Run cannot be listed there.
+async function existsIn(s, region) {
+  const r = await gcloud(s, ["run", "services", "list", `--region=${region}`, "--format=value(metadata.name)"]);
+  if (r.code !== 0) throw new Error(`could not list Cloud Run services in ${region}`);
+  return r.stdout.split(/\r?\n/).some((l) => l.trim() === s.service);
+}
+
+// The regions where the service exists, in any Cloud Run region: a run under other
+// RUNCODER_REGIONS may have left one anywhere. With no --region gcloud lists every region; gcloud's
+// own run/region setting would narrow that to one, so RUNCODER_REGIONS are also listed one by one.
+// Throws if Cloud Run cannot be listed, so a network or login problem is never mistaken for
+// "nothing is running".
 export async function serviceRegions(s) {
-  const found = [];
-  for (const region of s.regions) {
-    const r = await gcloud(s, ["run", "services", "list", `--region=${region}`, "--format=value(metadata.name)"]);
-    if (r.code !== 0) throw new Error(`could not list Cloud Run services in ${region}`);
-    if (r.stdout.split(/\r?\n/).some((l) => l.trim() === s.service)) found.push(region);
+  const found = new Set();
+  for (const region of s.regions) if (await existsIn(s, region)) found.add(region);
+  const all = await gcloud(s, ["run", "services", "list", "--format=value(metadata.name,region)"]);
+  if (all.code !== 0) throw new Error("could not list Cloud Run services in every region");
+  for (const l of all.stdout.split(/\r?\n/)) {
+    const [name, region] = l.trim().split(/\s+/);
+    if (name === s.service && region) found.add(region);
   }
-  return found;
+  return [...found];
+}
+
+// False once the service is gone from the region it runs in (deleted by `runcoder down` or in the
+// Cloud console); true while it exists or when that cannot be told.
+export async function serviceStillThere(s, region) {
+  try {
+    return await existsIn(s, region);
+  } catch {
+    return true;
+  }
 }
 
 // Deletes the service in every region and confirms it is gone. Returns false if that cannot be confirmed.
@@ -89,11 +111,33 @@ export async function activeInstances(s) {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(20000),
     });
+    if (!res.ok) return "unknown";
     const body = await res.json();
-    return String(body.timeSeries?.[0]?.points?.[0]?.value?.int64Value ?? 0);
+    // One series per revision and region; each one's newest point comes first.
+    const count = (body.timeSeries || []).reduce((n, ts) => n + Number(ts.points?.[0]?.value?.int64Value ?? 0), 0);
+    return String(count);
   } catch {
     return "unknown";
   }
+}
+
+// The service account runcoder setup makes for the server: no roles, so the model server (and
+// anything a model download could run on it) can reach nothing else in the project.
+export const SERVER_ACCOUNT = "runcoder-server";
+export const serverAccount = (project) => `${SERVER_ACCOUNT}@${project}.iam.gserviceaccount.com`;
+
+// Makes the server's service account if it does not exist. Returns its email, or "" with the
+// reason said.
+export async function ensureServerAccount(s) {
+  const email = serverAccount(s.project);
+  if ((await gcloud(s, ["iam", "service-accounts", "describe", email, "--format=value(email)"])).code === 0) return email;
+  const r = await gcloud(s, ["iam", "service-accounts", "create", SERVER_ACCOUNT, "--display-name=runcoder GPU server (no roles)"]);
+  if (r.code === 0) return email;
+  const err = r.stderr.split(/\r?\n/).filter((l) => l.includes("ERROR")).pop() || r.stderr.trim().split(/\r?\n/).pop() || "";
+  warn(`Could not create the service account ${email}: ${err.slice(0, 300)}`);
+  say(`  Creating it needs the Service Account Admin role (roles/iam.serviceAccountAdmin) or Owner on ${s.project}, and the IAM API (iam.googleapis.com) on.`);
+  say("  Until then the server runs as the project's default service account. Run runcoder setup again once your login has that role.");
+  return "";
 }
 
 export async function preflight(s) {
@@ -123,6 +167,9 @@ export async function deploy(s, onAttempt, aborted = () => false) {
     say(`${built.name}: ${parts.length} part(s) from Hugging Face, built on the server.`);
     start = `echo ${Buffer.from(importScript(s, built, parts)).toString("base64")} | base64 -d | bash`;
   }
+  if (!s.serviceAccount) {
+    warn(`The server runs as the project's default service account, which often has broad roles in ${s.project}. Run runcoder setup again to give it its own account with no roles (${serverAccount(s.project)}).`);
+  }
   for (const region of regions) {
     if (aborted()) return null;
     say(`Starting the GPU server in ${region} (takes 1-2 minutes)...`);
@@ -135,6 +182,7 @@ export async function deploy(s, onAttempt, aborted = () => false) {
       `--revision-suffix=${revisionSuffix(s)}`,
       "--no-cpu-throttling", "--min-instances=0", "--max-instances=1", "--concurrency=4", "--timeout=3600",
       "--no-allow-unauthenticated", "--labels=managed-by=runcoder",
+      ...(s.serviceAccount ? [`--service-account=${s.serviceAccount}`] : []),
       // Flash attention and an 8-bit conversation cache: measured on half an RTX PRO 6000 with
       // qwen4 (2026-12-05), a 17,000-token prompt is read 2.5 times faster (5,174 against 2,056
       // tokens/s) for about 7% slower writing (144 against 155 tokens/s). Coding tools send long prompts.

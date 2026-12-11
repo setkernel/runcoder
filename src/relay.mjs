@@ -2,7 +2,9 @@
 // is being used: Qwen Code talks to 127.0.0.1:RUNCODER_PORT (this relay), which passes every
 // request on to the tunnel one port up. It listens on 127.0.0.1 only, so nothing else on the
 // network can reach the model through it. Only Qwen Code's requests (/v1/...) count as use;
-// runcoder's own checks (/api/...) do not.
+// runcoder's own checks (/api/...) do not. A web page in a browser on this computer can send
+// requests to 127.0.0.1 too, and under a host name of its own that points here (DNS rebinding) it
+// could read the answers; so a request is answered only if it names this address as its Host.
 
 import http from "node:http";
 
@@ -17,6 +19,11 @@ export class Relay {
 
   start() {
     this.server = http.createServer((req, res) => {
+      const port = req.socket.localPort; // the port listened on, also when started on port 0
+      if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(String(req.headers.host).toLowerCase())) {
+        res.writeHead(403, { "Content-Type": "text/plain" });
+        return res.end("runcoder answers only requests for its own address\n");
+      }
       const use = req.url.startsWith("/v1/");
       if (use) {
         this.inFlight++;

@@ -1,0 +1,11 @@
+#!/bin/sh
+# test stub: holds no power assertion. Like caffeinate -w PID, it lasts until that process ends;
+# it writes its process ID to $FAKE_DIR/awake.pid for the tests.
+[ -n "$FAKE_DIR" ] && echo $$ > "$FAKE_DIR/awake.pid"
+pid=""
+while [ $# -gt 0 ]; do
+  [ "$1" = "-w" ] && pid="$2"
+  shift
+done
+[ -n "$pid" ] || exit 0
+while kill -0 "$pid" 2>/dev/null; do sleep 1; done

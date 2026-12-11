@@ -31,8 +31,13 @@ install script for `@qwen-code/audio-capture`, Qwen Code's voice input; runcoder
 
 `runcoder setup` checks Node.js and gcloud, offers `gcloud auth login` if you are not logged in,
 lists your projects to pick one, checks that billing is on and reads its currency, and asks
-before turning on the two APIs it uses (Cloud Run and Cloud Monitoring; turning them on costs
-nothing). It then asks for your monthly credit, if you have one, and prints the hourly rate.
+before turning on the three APIs it uses (Cloud Run, Cloud Monitoring, and IAM for the service
+account below; turning them on costs nothing). In the same question it offers to create
+`runcoder-server@PROJECT.iam.gserviceaccount.com`, a service account with no roles that the GPU
+server runs as, so the model server can reach nothing else in your project; it saves that in the
+config file. Creating it needs the Service Account Admin role or Owner; without it, setup says so
+and the server runs as the project's default service account. It then asks for your monthly
+credit, if you have one, and prints the hourly rate.
 Without a keyboard: `runcoder setup --project my-project --credit 14.25 --yes`.
 
 ## Use
@@ -64,7 +69,7 @@ Other commands:
 | --- | --- |
 | `runcoder status` | Whether a runcoder server exists (so whether anything can bill), and the credit left. |
 | `runcoder credit` | This billing month's sessions with Google's billed minutes and cost. `--left AMOUNT` saves the balance from Billing > Credits. |
-| `runcoder down` | Delete the server without starting anything. Use it if a run was killed. |
+| `runcoder down` | Delete the server, in whatever Cloud Run region it is, without starting anything. Use it if a run was killed. |
 | `runcoder models`, `runcoder model NAME` | The models runcoder knows; pick one for the next session (see [Choosing a model and GPU](#choosing-a-model-and-gpu)). |
 | `runcoder help` | All commands and options. |
 
@@ -83,8 +88,24 @@ Something that bills by the second must never be left running. runcoder deletes 
   stops you: it adds the 60 minutes by itself and says so. `RUNCODER_EXTEND_MINUTES=0` makes the
   limit hard;
 - the monthly credit runs out during the session and you don't press y to go on (see [Cost](#cost));
-- the model is lost and does not come back after three tries;
+- the model is lost and its new download is not done within 45 minutes
+  (`RUNCODER_PULL_TIMEOUT_MINUTES`; see below);
+- the tunnel stops and does not come back within about two minutes;
+- the server was deleted elsewhere (`runcoder down` in another window, or the Cloud console): the
+  session says so and ends;
+- a setting is out of its range (checked before anything starts; the message names the setting
+  and its range);
 - anything goes wrong during start-up.
+
+Every 30 seconds (`RUNCODER_TICK`) runcoder checks the model through the tunnel, and reopens the
+tunnel if it stopped. One failed check is not enough: it tries three times, 5 seconds apart. Then:
+
+- if the server answers but no longer has the model (Cloud Run restarted it, for example after
+  this computer slept), runcoder downloads the model again, notifies you, and carries on once it is
+  loaded. The server bills during that download, as it did during the first;
+- if the server does not answer, runcoder says so and checks again at the next tick. It does not
+  delete the server for that by itself, so a short outage does not end your session; the idle and
+  time limits above still apply.
 
 The delete is retried five times. If it still cannot confirm the server is gone, it says so in
 capitals and tells you to run `runcoder down`. The server has `--max-instances=1` and
@@ -100,7 +121,9 @@ runcoder reads two things from Google, so its numbers match your bill rather tha
   project, per session (all of it uses the credit, also runs under another `RUNCODER_SERVICE`; a
   service runcoder did not make is counted at runcoder's full-GPU size, so keep the project for
   runcoder);
-- **prices**: the Cloud Billing price list, in your billing account's currency.
+- **prices**: the Cloud Billing price list, in your billing account's currency. Each run is priced
+  at its own region's prices; a run in a region the list has no price for shows as "price
+  unknown" in `runcoder credit` and is left out of the totals.
 
 The default server (an NVIDIA RTX PRO 6000 GPU with 20 vCPU and 80 GiB) is billed for the GPU,
 the CPU and the memory. Cloud Run's free tier (240,000 vCPU-seconds and 450,000 GiB-seconds a
@@ -197,7 +220,10 @@ size into the Cloud Run revision name.
 
 Your code and prompts go from Qwen Code through the tunnel (`gcloud run services proxy`, which
 signs each request with your gcloud login) to the model on your own Cloud Run service. The
-service refuses requests without your login (`--no-allow-unauthenticated`). Cloud Run's request
+service refuses requests without your login (`--no-allow-unauthenticated`), and runs as its own
+service account with no roles, so it cannot reach anything else in your project. The relay on
+this computer answers only requests addressed to `127.0.0.1` or `localhost` on its port, so a web
+page cannot use it under another name. Cloud Run's request
 log records each request's time, path and size, not its contents. Nothing goes to setkernel or
 any other third party, and the server, the downloaded model and its memory are deleted at the end
 of each session. Qwen Code's own usage statistics, telemetry and update check are off.
@@ -231,13 +257,21 @@ set, so the default applies.
 | `RUNCODER_EXTEND_MINUTES` | `60` | What e adds at the limit warning; `0` turns extending off |
 | `RUNCODER_QWEN_IDLE_MINUTES` | `15` | Shut down this long after Qwen Code closes |
 | `RUNCODER_IDLE_MINUTES` | `30` | Shut down after this long without a request from Qwen Code; `0` turns it off |
-| `RUNCODER_PORT` | `11435` | Local relay Qwen Code talks to; the tunnel uses the port above it |
+| `RUNCODER_PULL_TIMEOUT_MINUTES` | `45` | Shut down if the model's download is not done within this long |
+| `RUNCODER_TICK` | `30` | Seconds between checks on the server and the timers |
+| `RUNCODER_PORT` | `11435` | Local relay Qwen Code talks to (1 to 65534); the tunnel uses the port above it |
 | `RUNCODER_OPEN` | `auto` | `none` prints the Qwen Code command instead of opening a window |
 | `RUNCODER_FREE_TIER` | `1` | `0` if the Cloud Run free tier is used elsewhere |
 | `RUNCODER_ALLOW_PAID` | `0` | `1` lets a run without a keyboard go past the credit |
 | `RUNCODER_CREDIT_ANSWER_MINUTES` | `5` | Time to answer when the credit runs out mid-session |
 | `RUNCODER_SERVICE` | `runcoder` | Cloud Run service name |
+| `RUNCODER_SERVICE_ACCOUNT` | (setup creates it) | The service account the server runs as; empty runs it as the project's default one |
 | `RUNCODER_IMAGE` | `ollama/ollama:0.40.19` | Server image |
+| `RUNCODER_CONFIG` | the config file under "Where things are" | Another config file to read; set it in the environment |
+
+runcoder checks the settings before it starts anything: minutes 0 or more, `RUNCODER_TICK` above
+0, `RUNCODER_CONTEXT` a whole number above 0, `RUNCODER_GPU` one of the two types above, and at
+least one region. `runcoder down` works whatever they say.
 
 Where things are:
 

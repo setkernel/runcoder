@@ -37,7 +37,9 @@ function unitPrice(sku) {
   return Number(t.unitPrice.units || 0) + (t.unitPrice.nanos || 0) / 1e9;
 }
 
-async function fetchPrices(s, regions, token) {
+// Prices for `regions`; throws unless each of `required` has them. The others may be missing from
+// the price list: `checked` records that they were looked for.
+async function fetchPrices(s, regions, required, token) {
   const gpuName = GPU_SKU[s.gpu];
   if (!gpuName) throw new Error(`no price list name known for GPU type ${s.gpu}`);
   const found = {};
@@ -58,24 +60,25 @@ async function fetchPrices(s, regions, token) {
     }
     pageToken = page.nextPageToken || "";
   } while (pageToken);
-  for (const r of regions) {
-    const p = found[r];
-    if (!p || !(p.gpu > 0 && p.cpu > 0 && p.mem > 0)) throw new Error(`the price list has no ${s.gpu} prices for ${r}`);
-  }
-  return { currency: s.currency, gpu: s.gpu, fetched: new Date().toISOString(), regions: found };
+  const complete = Object.fromEntries(Object.entries(found).filter(([, p]) => p.gpu > 0 && p.cpu > 0 && p.mem > 0));
+  for (const r of required) if (!complete[r]) throw new Error(`the price list has no ${s.gpu} prices for ${r}`);
+  return { currency: s.currency, gpu: s.gpu, fetched: new Date().toISOString(), checked: regions, regions: complete };
 }
 
-async function prices(s, regions, token) {
+// The price list for `regions`, from the week-old cache when it has them all (or knows the list
+// has none for some); `required` regions must have prices.
+async function prices(s, regions, token, required = regions) {
   const file = join(paths.state, `prices-${s.currency}-${s.gpu}.json`);
   let cache;
   try {
     cache = JSON.parse(readFileSync(file, "utf8"));
   } catch {}
-  const usable = cache && regions.every((r) => cache.regions?.[r]);
+  const usable = cache && required.every((r) => cache.regions?.[r]);
+  const covers = usable && regions.every((r) => cache.regions?.[r] || cache.checked?.includes(r));
   const label = (c, extra = "") => `Google's price list of ${c.fetched.slice(0, 10)}${extra}`;
-  if (usable && Date.now() - Date.parse(cache.fetched) < WEEK) return [cache, label(cache)];
+  if (covers && Date.now() - Date.parse(cache.fetched) < WEEK) return [cache, label(cache)];
   try {
-    const live = await fetchPrices(s, regions, token);
+    const live = await fetchPrices(s, regions, required, token);
     mkdirSync(paths.state, { recursive: true });
     writeFileSync(file, JSON.stringify(live, null, 1));
     return [live, label(live)];
@@ -142,7 +145,7 @@ const round2 = (x) => Math.round(x * 100) / 100;
 export async function loadCost(s, region = s.regions[0]) {
   const regions = [...new Set(["us-central1", ...s.regions])]; // us-central1 prices the free tier
   const token = await accessToken();
-  const [list, source] = await prices(s, regions, token);
+  let [list, source] = await prices(s, regions, token);
   const [start, month] = monthStart();
   let symbol = s.currency;
   try {
@@ -155,7 +158,7 @@ export async function loadCost(s, region = s.regions[0]) {
     warn("Could not read Google's price list, so costs are unknown (details in the log).");
     return c;
   }
-  const rate = (r) => list.regions[r] || list.regions["us-central1"];
+  const rate = (r) => list.regions[r];
   // Half a GPU is billed as half the GPU's price (Google counts its quota in milliGPUs and lists no
   // separate price): an assumption the README asks users to check against their bill.
   const cpumem = (p, sh) => sh.cpu * p.cpu + sh.gib * p.mem;
@@ -171,11 +174,23 @@ export async function loadCost(s, region = s.regions[0]) {
     if (Date.now() - from.getTime() > 42 * 86400e3) throw new Error("Cloud Monitoring keeps billed time for six weeks; the balance is older");
     const freeTier = c.freeLeft;
     let month0 = "";
-    for (const r of await billedRuns(s, from, new Date(), token, since)) {
+    const runs = await billedRuns(s, from, new Date(), token, since);
+    // A run in a region outside RUNCODER_REGIONS (an earlier setting, another tool) is priced at
+    // that region's own prices; one whose region the price list lacks is listed as unknown.
+    const more = [...new Set(runs.map((r) => r.region))].filter((r) => !list.regions[r] && !list.checked?.includes(r));
+    if (more.length) {
+      const [wider, wsource] = await prices(s, [...regions, ...more], token, regions);
+      if (wider) [list, source, c.prices] = [wider, wsource, wsource];
+    }
+    for (const r of runs) {
       const m = monthStart(new Date(r.start))[1];
       if (m !== month0) [month0, c.freeLeft] = [m, freeTier];
       const p = rate(r.region);
       const sh = revisionShape(r.revision, s);
+      if (!p) {
+        if (m === month) c.sessions.push({ start: new Date(r.start), region: r.region, service: r.service, minutes: r.seconds / 60, cost: 0, priced: false, gpus: sh.gpus });
+        continue;
+      }
       const cm = r.seconds * cpumem(p, sh);
       const covered = Math.min(cm, c.freeLeft);
       c.freeLeft -= covered;
@@ -183,7 +198,7 @@ export async function loadCost(s, region = s.regions[0]) {
       c.sinceCost += r.seconds ? (cost * r.after) / r.seconds : 0;
       if (m !== month) continue; // only this month's runs are listed
       c.monthCost += cost;
-      c.sessions.push({ start: new Date(r.start), region: r.region, service: r.service, minutes: r.seconds / 60, cost, gpus: sh.gpus });
+      c.sessions.push({ start: new Date(r.start), region: r.region, service: r.service, minutes: r.seconds / 60, cost, priced: true, gpus: sh.gpus });
     }
     if (month0 !== month) c.freeLeft = freeTier; // no run yet this month
     c.usageOk = true;

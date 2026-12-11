@@ -67,10 +67,14 @@ export function loadSettings() {
   // An empty value counts as not set: `RUNCODER_MAX_MINUTES=` must not read as 0.
   const set = (v) => (v?.trim() ? v : undefined);
   const get = (k, d) => set(env[`RUNCODER_${k}`]) ?? set(file[`RUNCODER_${k}`]) ?? d;
+  // A value that is not a number is noted and its default used, so `runcoder down` still works;
+  // settingsProblem() refuses to start a run with it.
+  const settingErrors = [];
   const num = (k, d) => {
     const v = Number(get(k, d));
-    if (!Number.isFinite(v)) throw new Error(`RUNCODER_${k} must be a number`);
-    return v;
+    if (Number.isFinite(v)) return v;
+    settingErrors.push(`RUNCODER_${k} must be a number, not ${JSON.stringify(get(k, d))}.`);
+    return d;
   };
   const s = {
     project: get("PROJECT", ""), // Google Cloud project (runcoder setup asks)
@@ -83,6 +87,9 @@ export function loadSettings() {
     cpu: num("CPU", get("GPUS", "1") === "0.5" ? 10 : 20), // vCPU; Cloud Run ties the memory range to it
     memory: get("MEMORY", get("GPUS", "1") === "0.5" ? "40Gi" : "80Gi"),
     image: get("IMAGE", "ollama/ollama:0.40.19"),
+    // The identity the server runs as: an account with no roles (runcoder setup makes it), so the
+    // model server can reach nothing else in the project. Unset: the project's default account.
+    serviceAccount: get("SERVICE_ACCOUNT", ""),
     port: num("PORT", 11435), // local end of the private tunnel
     maxMinutes: num("MAX_MINUTES", 150), // hard stop for one session
     extendMinutes: num("EXTEND_MINUTES", 60), // e at the 10-minute warning adds this much; 0 = off
@@ -105,6 +112,7 @@ export function loadSettings() {
     monitoringApi: get("MONITORING_API", "https://monitoring.googleapis.com"),
     billingApi: get("BILLING_API", "https://cloudbilling.googleapis.com"),
     interactive: process.stdin.isTTY === true || env.RUNCODER_INTERACTIVE === "1",
+    settingErrors,
   };
   // Qwen Code and runcoder talk to the relay (src/relay.mjs) on RUNCODER_PORT; the tunnel is one up.
   s.tunnelPort = s.port + 1;
@@ -121,8 +129,6 @@ export function parseMemory(m) {
   return n; // Gi
 }
 
-// Why Cloud Run would refuse this GPU, CPU and memory, or "" if it accepts them (Google's
-// documented limits, checked before anything is deployed).
 // How the server starts Ollama. Its output goes to the project's Cloud Logging (kept 30 days), so
 // only warnings and errors pass: no prompt sizes, timings or chat template from the model server.
 export const SERVE = "ollama serve 2>&1 | grep --line-buffered -iE 'level=(warn|error)|panic|out of memory|cuda error|failed' &";
@@ -132,6 +138,37 @@ export const SERVE = "ollama serve 2>&1 | grep --line-buffered -iE 'level=(warn|
 export const HALF_GPU_REGIONS = ["us-central1"];
 export const deployRegions = (s) => (s.gpus === 0.5 ? s.regions.filter((r) => HALF_GPU_REGIONS.includes(r)) : s.regions);
 
+// The Cloud Run GPU types runcoder can deploy and price.
+export const GPU_TYPES = ["nvidia-rtx-pro-6000", "nvidia-l4"];
+
+// Why a setting is out of its range, naming the setting and the range, or "" if all are in range.
+// Checked with shapeProblem() before a run takes the lock or deploys anything; `runcoder down`
+// does not check, so it works whatever the settings say.
+export function settingsProblem(s) {
+  if (s.settingErrors?.length) return s.settingErrors[0];
+  if (!(s.tick > 0)) return `RUNCODER_TICK must be more than 0 seconds, not ${s.tick}.`;
+  const minutes = {
+    MAX_MINUTES: s.maxMinutes,
+    EXTEND_MINUTES: s.extendMinutes,
+    QWEN_IDLE_MINUTES: s.qwenIdleMinutes,
+    IDLE_MINUTES: s.idleMinutes,
+    PULL_TIMEOUT_MINUTES: s.pullTimeoutMinutes,
+    CREDIT_ANSWER_MINUTES: s.creditAnswerMinutes,
+  };
+  for (const [k, v] of Object.entries(minutes)) if (!(v >= 0)) return `RUNCODER_${k} must be 0 or more minutes, not ${v}.`;
+  if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65534) {
+    return `RUNCODER_PORT must be a whole number from 1 to 65534 (the tunnel uses the port above it), not ${s.port}.`;
+  }
+  if (!Number.isInteger(s.context) || s.context < 1) return `RUNCODER_CONTEXT must be a whole number of tokens above 0, not ${s.context}.`;
+  if (!GPU_TYPES.includes(s.gpu)) return `RUNCODER_GPU must be ${GPU_TYPES.join(" or ")}, not ${s.gpu}.`;
+  if (!s.regions.length || !s.regions.every((r) => /^[a-z]+-[a-z]+\d+$/.test(r))) {
+    return `RUNCODER_REGIONS must name at least one Cloud Run region, such as us-central1, separated by spaces, not "${s.regions.join(" ")}".`;
+  }
+  return "";
+}
+
+// Why Cloud Run would refuse this GPU, CPU and memory, or "" if it accepts them (Google's
+// documented limits, checked before anything is deployed).
 export function shapeProblem(s) {
   const gib = parseMemory(s.memory);
   const size = `RUNCODER_GPUS=${s.gpus}, RUNCODER_CPU=${s.cpu}, RUNCODER_MEMORY=${s.memory}`;

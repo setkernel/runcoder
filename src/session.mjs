@@ -2,8 +2,8 @@
 
 import { mkdirSync, readFileSync, writeFileSync, linkSync, rmSync, statSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { paths, configExists, shapeProblem, writeConfigFile } from "./config.mjs";
-import { serviceRegions, deleteEverything, activeInstances, preflight, deploy } from "./cloud.mjs";
+import { paths, configExists, settingsProblem, shapeProblem, writeConfigFile } from "./config.mjs";
+import { serviceRegions, serviceStillThere, deleteEverything, activeInstances, preflight, deploy } from "./cloud.mjs";
 import * as cost from "./cost.mjs";
 import { Relay } from "./relay.mjs";
 import { Tunnel, httpCode, modelReady, freePort, waitForTunnel, waitForModel, warmModel, keepAwake } from "./tunnel.mjs";
@@ -97,6 +97,7 @@ export async function cleanup(rc) {
   return rc;
 }
 
+// Checks the server and the model; false once the service no longer exists, so the session ends.
 async function keepAlive(s, tunnel, region) {
   if (!tunnel.alive()) {
     warn("The tunnel stopped; reopening it.");
@@ -105,8 +106,14 @@ async function keepAlive(s, tunnel, region) {
   }
   // One failed check is not enough: a tunnel hiccup ("connection reset") looks the same for a moment.
   for (let i = 0; i < 3; i++) {
-    if (await modelReady(s)) return;
+    if (await modelReady(s)) return true;
     await sleep(5 * s.timeScale);
+  }
+  if (state.cleaning) return true;
+  if (!(await serviceStillThere(s, region))) {
+    say(`The Cloud Run service ${s.service} in ${region} no longer exists (deleted by runcoder down or in the Cloud console); ending this session.`);
+    notify("the server was deleted elsewhere: ending the session");
+    return false;
   }
   const code = await httpCode(s, "/api/tags");
   if (code === 200) {
@@ -119,6 +126,7 @@ async function keepAlive(s, tunnel, region) {
   } else {
     warn(`The server is not answering right now (HTTP ${code || "none"}); checking again shortly.`);
   }
+  return true;
 }
 
 // The credit ran out during the session: from here on the user's card pays. Ask first; only a y
@@ -182,7 +190,7 @@ async function session(s, workdir, tunnel, region, relay) {
       say(`Extended by ${s.extendMinutes} minutes: now stops by itself after ${limit} minutes. You will be asked again near the end.`);
     }
     if (/^[eE]$/.test(k) && idleWarned) relay.lastUse = Date.now(); // e answers the idle warning too
-    await keepAlive(s, tunnel, region);
+    if (!(await keepAlive(s, tunnel, region))) return; // cleanup confirms it is gone
     const minutes = Math.floor((Date.now() - started) / (60e3 * s.timeScale));
 
     if (qwenAlive()) {
@@ -282,7 +290,7 @@ export async function cmdUp(s, argv, quit) {
     die(`Folder not found: ${dir}`);
   }
   if (!configExists() && !s.project) die("runcoder is not set up yet. Run: runcoder setup");
-  const problem = shapeProblem(s);
+  const problem = settingsProblem(s) || shapeProblem(s);
   if (problem) die(`${problem} Nothing was started.`);
   state.s = s;
   startKeyboard(s.interactive);
@@ -385,10 +393,13 @@ export async function cmdCredit(s, argv = []) {
   if (!c.sessions.length) say("  none yet");
   for (const r of c.sessions) {
     const when = r.start.toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
-    console.log(`  ${when}  ${r.region.padEnd(12)} ${r.minutes.toFixed(1).padStart(6)} min  ${cost.money(c, r.cost)}${r.gpus === 0.5 ? "  (half GPU)" : ""}${r.service !== s.service ? `  (service ${r.service})` : ""}`);
+    const price = r.priced === false ? "price unknown (not in Google's price list)" : cost.money(c, r.cost);
+    console.log(`  ${when}  ${r.region.padEnd(12)} ${r.minutes.toFixed(1).padStart(6)} min  ${price}${r.gpus === 0.5 ? "  (half GPU)" : ""}${r.service !== s.service ? `  (service ${r.service})` : ""}`);
   }
   if (cost.costKnown(c)) {
-    say(`Total ${cost.money(c, cost.monthUsed(c))}: GPU time plus CPU and memory beyond Cloud Run's free tier (${cost.money(c, c.freeLeft)} of it left this month).`);
+    const unpriced = c.sessions.filter((r) => r.priced === false).length;
+    const without = unpriced ? ` (not counting ${unpriced} run${unpriced === 1 ? "" : "s"} whose region has no price)` : "";
+    say(`Total ${cost.money(c, cost.monthUsed(c))}${without}: GPU time plus CPU and memory beyond Cloud Run's free tier (${cost.money(c, c.freeLeft)} of it left this month).`);
     say(`Rate now: ${cost.rateLine(c)}.`);
   }
   say(`Prices: ${c.prices}. Billed minutes are a few minutes behind.`);

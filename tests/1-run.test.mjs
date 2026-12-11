@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sandbox, start, startGoogle, noService, touch, fake, calls, killLeftovers, windows } from "./helpers.mjs";
+import http from "node:http";
+import { PORT } from "./helpers.mjs";
 
 let server;
 before(async () => (server = await startGoogle()));
@@ -93,4 +95,28 @@ test("q during the deploy: no next region is tried, everything is deleted", asyn
   assert.ok(r.has("Done: runcoder is deleted"), r.out());
   assert.doesNotMatch(calls(ctx), /run deploy \S+ --region=europe-west4/);
   assert.ok(noService(ctx), calls(ctx));
+});
+
+// A web page can make the browser send requests to 127.0.0.1; under another host name (DNS
+// rebinding) it could also read the answers. The relay answers only its own address.
+test("the relay refuses a request for another host name", async () => {
+  const ctx = sandbox("b33-relay");
+  const r = start(ctx);
+  assert.ok(await r.waitFor("Press q here", 60), r.out());
+  const status = (host) =>
+    new Promise((resolve, reject) => {
+      http
+        .get({ host: "127.0.0.1", port: PORT, path: "/api/tags", headers: { Host: host } }, (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        })
+        .on("error", reject);
+    });
+  assert.equal(await status(`attacker.example:${PORT}`), 403);
+  assert.equal(await status("127.0.0.1"), 403);
+  assert.equal(await status(`127.0.0.1:${PORT}`), 200);
+  assert.equal(await status(`localhost:${PORT}`), 200);
+  r.press("q");
+  assert.equal(await r.done(), 0, r.out());
+  assert.ok(noService(ctx));
 });

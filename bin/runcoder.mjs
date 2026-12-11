@@ -66,6 +66,8 @@ for (const ev of ["uncaughtException", "unhandledRejection"]) {
 
 try {
   const s = loadSettings();
+  // A start checks every setting (cmdUp); down works whatever they say; the rest need numbers.
+  if (["setup", "status", "credit", "models", "model"].includes(cmd) && s.settingErrors.length) throw new Stop(s.settingErrors[0]);
   if (cmd === "setup") await cmdSetup(s, rest);
   else if (cmd === "status") await cmdStatus(s);
   else if (cmd === "credit") await cmdCredit(s, rest);

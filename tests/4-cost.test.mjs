@@ -185,6 +185,50 @@ test("a size Cloud Run would refuse stops before anything starts; down still wor
   assert.equal((await once(ctx, ["down"], { RUNCODER_GPUS: "2" })).code, 0);
 });
 
+test("a setting out of its range stops before anything starts, naming the range; down still works", async () => {
+  const ctx = sandbox("b33-settings");
+  for (const [env, says] of [
+    [{ RUNCODER_TICK: "0" }, /RUNCODER_TICK must be more than 0 seconds, not 0\./],
+    [{ RUNCODER_MAX_MINUTES: "-5" }, /RUNCODER_MAX_MINUTES must be 0 or more minutes, not -5\./],
+    [{ RUNCODER_EXTEND_MINUTES: "-1" }, /RUNCODER_EXTEND_MINUTES must be 0 or more minutes/],
+    [{ RUNCODER_QWEN_IDLE_MINUTES: "-1" }, /RUNCODER_QWEN_IDLE_MINUTES must be 0 or more minutes/],
+    [{ RUNCODER_IDLE_MINUTES: "-1" }, /RUNCODER_IDLE_MINUTES must be 0 or more minutes/],
+    [{ RUNCODER_PULL_TIMEOUT_MINUTES: "-1" }, /RUNCODER_PULL_TIMEOUT_MINUTES must be 0 or more minutes/],
+    [{ RUNCODER_CREDIT_ANSWER_MINUTES: "-1" }, /RUNCODER_CREDIT_ANSWER_MINUTES must be 0 or more minutes/],
+    [{ RUNCODER_PORT: "0" }, /RUNCODER_PORT must be a whole number from 1 to 65534 .*, not 0\./],
+    [{ RUNCODER_PORT: "65535" }, /RUNCODER_PORT must be a whole number from 1 to 65534/],
+    [{ RUNCODER_PORT: "8080.5" }, /RUNCODER_PORT must be a whole number from 1 to 65534/],
+    [{ RUNCODER_CONTEXT: "0" }, /RUNCODER_CONTEXT must be a whole number of tokens above 0, not 0\./],
+    [{ RUNCODER_CONTEXT: "1000.5" }, /RUNCODER_CONTEXT must be a whole number of tokens above 0/],
+    [{ RUNCODER_GPU: "nvidia-h100" }, /RUNCODER_GPU must be nvidia-rtx-pro-6000 or nvidia-l4, not nvidia-h100\./],
+    [{ RUNCODER_REGIONS: "," }, /RUNCODER_REGIONS must name at least one Cloud Run region/],
+    [{ RUNCODER_IDLE_MINUTES: "soon" }, /RUNCODER_IDLE_MINUTES must be a number, not "soon"\./],
+  ]) {
+    const r = await once(ctx, ["-n", ctx.work], env);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, says);
+    assert.match(r.out, /Nothing was started/);
+  }
+  assert.doesNotMatch(calls(ctx), /run deploy/);
+  assert.ok(!existsSync(join(ctx.state, "lock")));
+  const down = await once(ctx, ["down"], { RUNCODER_TICK: "0", RUNCODER_PORT: "abc", RUNCODER_MAX_MINUTES: "-1" });
+  assert.equal(down.code, 0, down.out);
+  assert.match(down.out, /Done: runcoder is deleted/);
+});
+
+test("a run billed outside RUNCODER_REGIONS is priced at its own region's prices, or marked unknown", async () => {
+  const ctx = sandbox("b33-prices", {
+    billed: [
+      ["asia-southeast1", "runcoder-00001-aaa", 3600],
+      ["me-west1", "runcoder-00002-bbb", 3600],
+    ],
+  });
+  const c = (await once(ctx, ["credit"], { RUNCODER_FREE_TIER: "0" })).out;
+  assert.match(c, /asia-southeast1\s+60\.0 min {2}CA\$9\.08\n/); // twice us-central1's CA$4.54
+  assert.match(c, /me-west1\s+60\.0 min {2}price unknown \(not in Google's price list\)/);
+  assert.match(c, /Total CA\$9\.08 .*not counting 1 run whose region has no price/);
+});
+
 // ---------------------------------------------------------------- the credit runs out mid-session
 // 10000 billed seconds with no free tier cost CA$12.61; a credit of CA$12.64 leaves 3 cents, which
 // a fake session uses up about 20 seconds after its server starts.
