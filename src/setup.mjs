@@ -21,7 +21,7 @@ export async function cmdSetup(s, argv) {
 
   say("Checking this computer...");
   const major = Number(process.versions.node.split(".")[0]);
-  if (major < 22) die(`Node.js ${process.version} is too old; runcoder and Qwen Code need 22 or later: https://nodejs.org`);
+  if (major < 26) die(`Node.js ${process.version} is too old; runcoder and Qwen Code need 26 or later: https://nodejs.org`);
   if (!(await gcloudInstalled())) die("gcloud (the Google Cloud CLI) is not installed. Install it, then run runcoder setup again: https://cloud.google.com/sdk/docs/install");
   say(`  Node.js ${process.version} and gcloud: ok`);
 

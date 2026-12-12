@@ -13,7 +13,7 @@ and no server of its own.
 
 ## What you need
 
-- [Node.js](https://nodejs.org) 22 or later.
+- [Node.js](https://nodejs.org) 26.
 - The [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud`), logged in with
   `gcloud auth login`.
 - A Google Cloud project with billing turned on. Google AI Pro and Ultra plans include a monthly
