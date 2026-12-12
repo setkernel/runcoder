@@ -119,7 +119,8 @@ test("runcoder model NAME or number saves model, image and GPU size, keeping oth
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /Saved: qwen4:35b-a3b \(37 GB\) on a half GPU/);
   assert.match(conf(ctx), /^RUNCODER_MODEL=qwen4:35b-a3b$/m);
-  assert.match(conf(ctx), /^RUNCODER_IMAGE=ollama\/ollama:0\.40\.21$/m);
+  assert.match(conf(ctx), /^RUNCODER_IMAGE=ollama\/ollama:0\.40\.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd$/m);
+  assert.match(r.out, /Ollama 0\.40\.21\. The next/);
   assert.match(conf(ctx), /^RUNCODER_GPUS=0\.5$/m);
   assert.match(conf(ctx), /^RUNCODER_MAX_MINUTES=60$/m);
   assert.match(conf(ctx), /^RUNCODER_PROJECT=/m);

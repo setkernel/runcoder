@@ -86,7 +86,8 @@ export function loadSettings() {
     gpus: num("GPUS", 1), // 1, or 0.5 for half an RTX PRO 6000 (48 GB, Cloud Run preview)
     cpu: num("CPU", get("GPUS", "1") === "0.5" ? 10 : 20), // vCPU; Cloud Run ties the memory range to it
     memory: get("MEMORY", get("GPUS", "1") === "0.5" ? "40Gi" : "80Gi"),
-    image: get("IMAGE", "ollama/ollama:0.40.19"),
+    // Pinned by digest, as qwen3.8's image in src/models.mjs; change the two together.
+    image: get("IMAGE", "ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4"),
     // The identity the server runs as: an account with no roles (runcoder setup makes it), so the
     // model server can reach nothing else in the project. Unset: the project's default account.
     serviceAccount: get("SERVICE_ACCOUNT", ""),
