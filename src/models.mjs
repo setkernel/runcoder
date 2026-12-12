@@ -27,6 +27,14 @@ export const MODELS = [
 // The list entry for a model the server builds itself, if s.model is one.
 export const builtModel = (model) => MODELS.find((m) => m.tag === model && m.renderer);
 
+// The Ollama version in an image name: its tag, with any @sha256 digest left off
+// ("ollama/ollama:0.40.21@sha256:..." is 0.40.21); the digest itself when there is no tag.
+export function imageVersion(image) {
+  const [ref, digest] = image.split("@");
+  const name = ref.slice(ref.lastIndexOf("/") + 1);
+  return name.includes(":") ? name.slice(name.indexOf(":") + 1) : digest || "latest";
+}
+
 const gpuText = (gpus) => (gpus === 0.5 ? "half GPU (48 GB)" : "full GPU (96 GB)");
 
 export function cmdModels(s) {
@@ -51,7 +59,7 @@ export async function cmdModel(s, argv) {
   if (!m) die(`No model called ${pick}. runcoder models lists them; any other Ollama model works through RUNCODER_MODEL in ${paths.configFile}.`);
 
   writeConfigFile({ RUNCODER_MODEL: m.tag, RUNCODER_IMAGE: m.image, RUNCODER_GPUS: m.gpus });
-  say(`Saved: ${m.tag} (${m.gb} GB) on a ${gpuText(m.gpus)}, Ollama ${m.image.split(":")[1]}. The next runcoder session uses it.`);
+  say(`Saved: ${m.tag} (${m.gb} GB) on a ${gpuText(m.gpus)}, Ollama ${imageVersion(m.image)}. The next runcoder session uses it.`);
   for (const k of ["RUNCODER_MODEL", "RUNCODER_IMAGE", "RUNCODER_GPUS"]) {
     if (process.env[k] !== undefined) say(`Note: ${k} is set in your environment (${process.env[k]}) and wins over the config file.`);
   }
