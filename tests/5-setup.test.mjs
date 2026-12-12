@@ -130,6 +130,16 @@ test("runcoder model NAME or number saves model, image and GPU size, keeping oth
   assert.equal(conf(ctx).match(/^RUNCODER_MODEL=/gm).length, 1);
 });
 
+test("the Ollama version shown for an image is its tag, also when the image is pinned by digest", async () => {
+  const { imageVersion } = await import("../src/models.mjs");
+  const digest = "sha256:" + "0123456789abcdef".repeat(4);
+  assert.equal(imageVersion("ollama/ollama:0.40.21"), "0.40.21");
+  assert.equal(imageVersion(`ollama/ollama:0.40.21@${digest}`), "0.40.21");
+  assert.equal(imageVersion(`registry.example:5000/ollama/ollama:0.40.19@${digest}`), "0.40.19");
+  assert.equal(imageVersion(`ollama/ollama@${digest}`), digest);
+  assert.equal(imageVersion("ollama/ollama"), "latest");
+});
+
 test("an unknown model or no name without a keyboard changes nothing", async () => {
   const ctx = sandbox("s11");
   const before = conf(ctx);
