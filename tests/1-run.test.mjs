@@ -21,6 +21,8 @@ test("a normal run: download progress, warm speed, q deletes everything", async 
   assert.equal(await r.done(), 0, r.out());
   assert.ok(r.has("Done: runcoder is deleted"), r.out());
   assert.ok(noService(ctx));
+  // The default image is pinned by digest, so a tag pushed again cannot change what is deployed.
+  assert.match(calls(ctx), /run deploy \S+ --region=\S+ --image=ollama\/ollama:0\.40\.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4 /);
   killLeftovers(ctx);
 });
 

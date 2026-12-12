@@ -266,7 +266,7 @@ set, so the default applies.
 | `RUNCODER_CREDIT_ANSWER_MINUTES` | `5` | Time to answer when the credit runs out mid-session |
 | `RUNCODER_SERVICE` | `runcoder` | Cloud Run service name |
 | `RUNCODER_SERVICE_ACCOUNT` | (setup creates it) | The service account the server runs as; empty runs it as the project's default one |
-| `RUNCODER_IMAGE` | `ollama/ollama:0.40.19` | Server image |
+| `RUNCODER_IMAGE` | `ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4` | Server image, pinned by digest |
 | `RUNCODER_CONFIG` | the config file under "Where things are" | Another config file to read; set it in the environment |
 
 To change the server image, set `RUNCODER_IMAGE` in the config file (`runcoder model NAME` also
@@ -274,6 +274,8 @@ sets it). It takes a tag, such as `ollama/ollama:0.40.19`, or a tag pinned to on
 digest, such as `ollama/ollama:0.40.19@sha256:...`. With a digest, a tag pushed again later cannot
 change what the next session deploys. Read the digest with
 `docker buildx imagetools inspect ollama/ollama:0.40.19 --format '{{.Manifest.Digest}}'`.
+The default and every image in `runcoder models` are pinned this way; a new Ollama version means a
+new tag and digest in `src/models.mjs` (and in `src/config.mjs` for the default).
 
 runcoder checks the settings before it starts anything: minutes 0 or more, `RUNCODER_TICK` above
 0, `RUNCODER_CONTEXT` a whole number above 0, `RUNCODER_GPU` one of the two types above, and at
