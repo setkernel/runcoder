@@ -269,6 +269,12 @@ set, so the default applies.
 | `RUNCODER_IMAGE` | `ollama/ollama:0.40.19` | Server image |
 | `RUNCODER_CONFIG` | the config file under "Where things are" | Another config file to read; set it in the environment |
 
+To change the server image, set `RUNCODER_IMAGE` in the config file (`runcoder model NAME` also
+sets it). It takes a tag, such as `ollama/ollama:0.40.19`, or a tag pinned to one build by its
+digest, such as `ollama/ollama:0.40.19@sha256:...`. With a digest, a tag pushed again later cannot
+change what the next session deploys. Read the digest with
+`docker buildx imagetools inspect ollama/ollama:0.40.19 --format '{{.Manifest.Digest}}'`.
+
 runcoder checks the settings before it starts anything: minutes 0 or more, `RUNCODER_TICK` above
 0, `RUNCODER_CONTEXT` a whole number above 0, `RUNCODER_GPU` one of the two types above, and at
 least one region. `runcoder down` works whatever they say.
